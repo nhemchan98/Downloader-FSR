@@ -129,6 +129,11 @@ export default function App() {
     if (!toolStatus) return 0
     return (['yt-dlp', 'ffmpeg'] as const).filter(id => toolStatus.tools[id].updateAvailable).length
   }, [toolStatus])
+  const updatingTool = useMemo(() => {
+    if (!toolStatus) return null
+    const id = (['yt-dlp', 'ffmpeg'] as const).find(item => toolStatus.tools[item].status === 'updating')
+    return id ? toolStatus.tools[id] : null
+  }, [toolStatus])
   const historyTasks = useMemo(() => {
     const q = historyQuery.trim().toLowerCase()
     return tasks.filter(t => {
@@ -373,6 +378,16 @@ export default function App() {
             <strong>{pageTitle(page)}</strong>
           </div>
           <div className="top-actions">
+            {appUpdate?.status === 'downloading' && (
+              <button
+                className="topbar-pill-btn update"
+                onClick={() => navigate('settings')}
+                title="Downloading application update"
+              >
+                <LoaderCircle className="spin" size={13} />
+                <span>Updating app {Math.round(appUpdate.progress)}%</span>
+              </button>
+            )}
             {appUpdate?.status === 'downloaded' && (
               <button
                 className="topbar-pill-btn update"
@@ -399,7 +414,9 @@ export default function App() {
               )}
               <span>
                 {toolStatus?.updating
-                  ? 'Updating engines…'
+                  ? updatingTool && updatingTool.progress > 0
+                    ? `Updating ${updatingTool.name} ${Math.round(updatingTool.progress)}%`
+                    : `Updating ${updatingTool?.name ?? 'engines'}…`
                   : toolStatus?.checking
                     ? 'Checking updates…'
                     : toolUpdateCount > 0
@@ -717,7 +734,7 @@ export default function App() {
                                 <div className="engine-card-head">
                                   <strong>{tool.name}</strong>
                                   <span className={`engine-badge ${tool.status}`}>
-                                    {toolStateLabel(tool.status)}
+                                    {toolStateLabel(tool.status, tool.progress)}
                                   </span>
                                 </div>
                                 <div className="engine-meta">
@@ -725,6 +742,14 @@ export default function App() {
                                   <span>Source: {sourceLabel(tool.source)}</span>
                                   {tool.latestVersion && <span>Official latest: <b>{tool.latestVersion}</b></span>}
                                 </div>
+                                {tool.status === 'updating' && (
+                                  <div className="progress-track">
+                                    <div
+                                      className={`progress-fill ${tool.progress <= 0 ? 'indeterminate' : ''}`}
+                                      style={{ width: tool.progress <= 0 ? '35%' : `${tool.progress}%` }}
+                                    />
+                                  </div>
+                                )}
                                 {tool.error && <div className="engine-error">{tool.error}</div>}
                                 {(tool.updateAvailable || tool.source === 'missing') && (
                                   <button
@@ -786,6 +811,14 @@ export default function App() {
                             <span>Current: <b>v{appUpdate.currentVersion}</b></span>
                             {appUpdate.availableVersion && <span>Latest: <b>v{appUpdate.availableVersion}</b></span>}
                           </div>
+                          {appUpdate.status === 'downloading' && (
+                            <div className="progress-track">
+                              <div
+                                className={`progress-fill ${appUpdate.progress <= 0 ? 'indeterminate' : ''}`}
+                                style={{ width: appUpdate.progress <= 0 ? '35%' : `${appUpdate.progress}%` }}
+                              />
+                            </div>
+                          )}
                           {appUpdate.error && <div className="engine-error">{appUpdate.error}</div>}
                         </div>
                       )}
@@ -881,16 +914,24 @@ export default function App() {
                 .filter(tool => tool.updateAvailable || tool.status === 'updating')
                 .map(tool => (
                   <div className="update-modal-item" key={tool.id}>
-                    <div>
+                    <div style={{ flex: 1, minWidth: 0 }}>
                       <strong>{tool.name}</strong>
                       <div className="update-modal-versions">
                         <span>{tool.installedVersion ?? 'Not installed'}</span>
                         <span>→</span>
                         <b>{tool.latestVersion ?? 'Latest'}</b>
                       </div>
+                      {tool.status === 'updating' && (
+                        <div className="progress-track">
+                          <div
+                            className={`progress-fill ${tool.progress <= 0 ? 'indeterminate' : ''}`}
+                            style={{ width: tool.progress <= 0 ? '35%' : `${tool.progress}%` }}
+                          />
+                        </div>
+                      )}
                       {tool.error && <div className="engine-error">{tool.error}</div>}
                     </div>
-                    <span className={`engine-badge ${tool.status}`}>{toolStateLabel(tool.status)}</span>
+                    <span className={`engine-badge ${tool.status}`}>{toolStateLabel(tool.status, tool.progress)}</span>
                   </div>
                 ))}
             </div>
@@ -941,7 +982,8 @@ function sourceLabel(source: ToolSource) {
   return ({ userData: 'Updated locally', bundled: 'Bundled', path: 'System PATH', missing: 'Missing' })[source]
 }
 
-function toolStateLabel(status: ToolUpdateSnapshot['tools']['yt-dlp']['status']) {
+function toolStateLabel(status: ToolUpdateSnapshot['tools']['yt-dlp']['status'], progress = 0) {
+  if (status === 'updating') return progress > 0 ? `Updating ${Math.round(progress)}%` : 'Updating…'
   return ({
     idle: 'Ready',
     checking: 'Checking…',

@@ -18,6 +18,7 @@ export interface ToolInfo {
   latestVersion: string | null
   source: ToolSource
   status: ToolUpdateState
+  progress: number
   updateAvailable: boolean
   error: string | null
 }

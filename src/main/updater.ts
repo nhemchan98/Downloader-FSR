@@ -53,6 +53,7 @@ export class ToolUpdateService {
         latestVersion: null,
         source: 'missing',
         status: 'idle',
+        progress: 0,
         updateAvailable: false,
         error: null
       },
@@ -63,6 +64,7 @@ export class ToolUpdateService {
         latestVersion: null,
         source: 'missing',
         status: 'idle',
+        progress: 0,
         updateAvailable: false,
         error: null
       }
@@ -359,8 +361,22 @@ export class ToolUpdateService {
     const tmpPath = join(binDir, `${exeName}.${process.pid}.tmp`)
 
     info.status = 'updating'
+    info.progress = 0
     info.error = null
     this.emit()
+
+    let lastEmitAt = 0
+    let lastEmitPct = -1
+    const onDownloadProgress = (received: number, total: number) => {
+      const pct = total > 0 ? Math.max(0, Math.min(99, (received / total) * 100)) : 0
+      const now = Date.now()
+      if (pct - lastEmitPct >= 2 || now - lastEmitAt >= 150) {
+        lastEmitPct = pct
+        lastEmitAt = now
+        info.progress = pct
+        this.emit()
+      }
+    }
 
     try {
       let binaryBuffer: Buffer
@@ -371,7 +387,7 @@ export class ToolUpdateService {
         const sumsBuf = await this.fetchBuffer(sumsUrl, 'yt-dlp', {}, MAX_META_BYTES, 20_000)
         const expectedHash = parseYtDlpSha256Sums(sumsBuf.toString('utf8'), 'yt-dlp.exe')
         if (!expectedHash) throw new Error('Official yt-dlp SHA2-256SUMS entry was missing.')
-        binaryBuffer = await this.fetchBuffer(exeUrl, 'yt-dlp', {}, MAX_ARCHIVE_BYTES, 120_000)
+        binaryBuffer = await this.fetchBuffer(exeUrl, 'yt-dlp', {}, MAX_ARCHIVE_BYTES, 120_000, onDownloadProgress)
         this.verifySha256(binaryBuffer, expectedHash, 'yt-dlp.exe')
       } else {
         const remote = this.remoteFfmpeg
@@ -382,7 +398,7 @@ export class ToolUpdateService {
         }
         if (!expectedHash) throw new Error('Official FFmpeg SHA-256 checksum was invalid.')
         const zipUrl = remote?.zipUrl ?? FFMPEG_ZIP_URL
-        const zipBuf = await this.fetchBuffer(zipUrl, 'ffmpeg', {}, MAX_ARCHIVE_BYTES, 240_000)
+        const zipBuf = await this.fetchBuffer(zipUrl, 'ffmpeg', {}, MAX_ARCHIVE_BYTES, 240_000, onDownloadProgress)
         this.verifySha256(zipBuf, expectedHash, 'ffmpeg-release-essentials.zip')
         binaryBuffer = extractFileFromZipBuffer(zipBuf, 'ffmpeg.exe')
       }
@@ -408,6 +424,7 @@ export class ToolUpdateService {
       renameSync(tmpPath, finalPath)
       await this.refreshSingleLocal(tool)
       info.status = 'updated'
+      info.progress = 100
       info.updateAvailable = false
       info.error = null
     } catch (error) {
@@ -417,6 +434,7 @@ export class ToolUpdateService {
         // ignore temp cleanup failure
       }
       info.status = 'error'
+      info.progress = 0
       info.error = error instanceof Error ? error.message : `Failed to update ${info.name}.`
     }
     this.emit()
@@ -436,7 +454,8 @@ export class ToolUpdateService {
     tool: ToolId,
     extraHeaders: Record<string, string>,
     maxBytes: number,
-    timeoutMs: number
+    timeoutMs: number,
+    onProgress?: (receivedBytes: number, totalBytes: number) => void
   ): Promise<Buffer> {
     let currentUrl = initialUrl
     for (let hop = 0; hop < 6; hop++) {
@@ -491,6 +510,7 @@ export class ToolUpdateService {
               throw new Error('Official download exceeded safety size limit.')
             }
             chunks.push(Buffer.from(value))
+            onProgress?.(total, contentLength)
           }
         }
         return Buffer.concat(chunks, total)
