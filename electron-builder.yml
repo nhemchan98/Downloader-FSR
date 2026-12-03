@@ -19,10 +19,15 @@ extraResources:
       - '*.png'
 win:
   icon: resources/assets/icons/Downloader FSR.png
+  verifyUpdateCodeSignature: false
   target:
     - target: nsis
       arch: [x64]
   artifactName: Downloader-FSR-Setup-${version}.${ext}
+publish:
+  provider: github
+  owner: nhemchan98
+  repo: Downloader-FSR
 nsis:
   oneClick: false
   perMachine: false

@@ -27,6 +27,14 @@ export interface ToolUpdateSnapshot {
   lastCheckedAt: number | null
   tools: Record<ToolId, ToolInfo>
 }
+export type AppUpdateState = 'idle' | 'checking' | 'available' | 'downloading' | 'downloaded' | 'up-to-date' | 'error' | 'dev-mode'
+export interface AppUpdateInfo {
+  currentVersion: string
+  availableVersion: string | null
+  status: AppUpdateState
+  progress: number
+  error: string | null
+}
 export interface AppApi {
   analyze(url: string): Promise<MediaInfo>
   enqueue(input: { url: string; kind: MediaKind; formatId: string }): Promise<DownloadTask>
@@ -43,6 +51,10 @@ export interface AppApi {
   getToolStatus(): Promise<ToolUpdateSnapshot>
   checkToolUpdates(): Promise<ToolUpdateSnapshot>
   updateTools(toolId?: ToolId): Promise<ToolUpdateSnapshot>
+  getAppUpdateStatus(): Promise<AppUpdateInfo>
+  checkAppUpdate(): Promise<AppUpdateInfo>
+  installAppUpdate(): Promise<void>
   onTaskUpdate(callback: (task: DownloadTask) => void): () => void
   onToolUpdate(callback: (snapshot: ToolUpdateSnapshot) => void): () => void
+  onAppUpdate(callback: (info: AppUpdateInfo) => void): () => void
 }

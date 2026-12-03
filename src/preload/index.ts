@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type { AppApi, AppSettings, DownloadTask, MediaKind, ToolId, ToolUpdateSnapshot } from '../shared/contracts'
+import type { AppApi, AppSettings, AppUpdateInfo, DownloadTask, MediaKind, ToolId, ToolUpdateSnapshot } from '../shared/contracts'
 
 const api: AppApi = {
   analyze: url => ipcRenderer.invoke('media:analyze', { url }),
@@ -17,6 +17,9 @@ const api: AppApi = {
   getToolStatus: () => ipcRenderer.invoke('tools:status'),
   checkToolUpdates: () => ipcRenderer.invoke('tools:check'),
   updateTools: (toolId?: ToolId) => ipcRenderer.invoke('tools:update', toolId),
+  getAppUpdateStatus: () => ipcRenderer.invoke('app:update-status-get'),
+  checkAppUpdate: () => ipcRenderer.invoke('app:check-update'),
+  installAppUpdate: () => ipcRenderer.invoke('app:install-update'),
   onTaskUpdate: callback => {
     const listener = (_event: Electron.IpcRendererEvent, task: DownloadTask) => callback(task)
     ipcRenderer.on('download:task-update', listener)
@@ -26,6 +29,11 @@ const api: AppApi = {
     const listener = (_event: Electron.IpcRendererEvent, snapshot: ToolUpdateSnapshot) => callback(snapshot)
     ipcRenderer.on('tools:update-status', listener)
     return () => ipcRenderer.removeListener('tools:update-status', listener)
+  },
+  onAppUpdate: callback => {
+    const listener = (_event: Electron.IpcRendererEvent, info: AppUpdateInfo) => callback(info)
+    ipcRenderer.on('app:update-status', listener)
+    return () => ipcRenderer.removeListener('app:update-status', listener)
   }
 }
 contextBridge.exposeInMainWorld('fsr', api)

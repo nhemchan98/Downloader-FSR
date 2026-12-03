@@ -2,6 +2,7 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, session, shell 
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
+import { AppUpdateService } from './app-updater'
 import { DownloaderService } from './downloader'
 import { assertSafeDirectoryPath, assertSafeMediaFilePath, assertSafeRevealPath, assertTrustedSender, isTrustedRendererUrl } from './security'
 import { ToolUpdateService } from './updater'
@@ -11,6 +12,7 @@ const RENDERER_HTML_PATH = join(__dirname, '../renderer/index.html')
 let mainWindow: BrowserWindow | null = null
 let service: DownloaderService
 let updater: ToolUpdateService
+let appUpdater: AppUpdateService
 
 function resolveAppIcon() {
   const candidates = [
@@ -107,6 +109,9 @@ function registerIpc() {
     guard(event)
     return updater.updateTools(z.enum(['yt-dlp', 'ffmpeg']).optional().parse(toolId))
   })
+  ipcMain.handle('app:update-status-get', event => { guard(event); return appUpdater.getStatus() })
+  ipcMain.handle('app:check-update', async event => { guard(event); return appUpdater.checkForUpdates() })
+  ipcMain.handle('app:install-update', event => { guard(event); appUpdater.installUpdate() })
 }
 
 const gotInstanceLock = app.requestSingleInstanceLock()
@@ -126,8 +131,13 @@ if (!gotInstanceLock) {
     session.defaultSession.setPermissionCheckHandler(() => false)
     service = new DownloaderService(() => mainWindow)
     updater = new ToolUpdateService(() => mainWindow, () => service.hasBusyProcesses())
+    appUpdater = new AppUpdateService(() => mainWindow, () => service.hasBusyProcesses())
     registerIpc(); createWindow()
-    setTimeout(() => { void updater.runStartupCheck(service.getSettings().autoUpdateTools) }, 2500)
+    setTimeout(() => {
+      const autoUpdate = service.getSettings().autoUpdateTools
+      void updater.runStartupCheck(autoUpdate)
+      void appUpdater.runStartupCheck(autoUpdate)
+    }, 2500)
     app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow() })
   })
 }

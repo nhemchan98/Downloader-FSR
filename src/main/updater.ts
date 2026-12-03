@@ -311,12 +311,16 @@ export class ToolUpdateService {
     return this.activeUpdate
   }
 
-  async runStartupCheck(autoCheckEnabled: boolean) {
-    if (!autoCheckEnabled) return
+  async runStartupCheck(autoUpdateEnabled: boolean) {
+    if (!autoUpdateEnabled) return
     try {
-      await this.checkForUpdates()
+      const result = await this.checkForUpdates()
+      if (this.hasBusyProcesses()) return
+      if (result.tools['yt-dlp'].updateAvailable || result.tools.ffmpeg.updateAvailable) {
+        await this.updateTools()
+      }
     } catch {
-      // background startup check is best-effort
+      // background startup auto-update is best-effort
     }
   }
 

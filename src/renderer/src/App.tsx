@@ -4,7 +4,7 @@ import {
   FileAudio, FileVideo, FolderOpen, Gauge, History, Home, Link2, LoaderCircle, Moon, Music2,
   Play, Plus, RefreshCw, RotateCcw, Search, Settings2, ShieldCheck, SlidersHorizontal, Sun, Trash2, Video, X
 } from 'lucide-react'
-import type { AppSettings, MediaInfo, MediaKind, DownloadTask, ToolId, ToolSource, ToolUpdateSnapshot } from '../../shared/contracts'
+import type { AppSettings, AppUpdateInfo, MediaInfo, MediaKind, DownloadTask, ToolId, ToolSource, ToolUpdateSnapshot } from '../../shared/contracts'
 import { useDownloadStore } from './stores/download-store'
 import appLogo from './assets/logo.png'
 
@@ -57,6 +57,7 @@ export default function App() {
   const [historyQuery, setHistoryQuery] = useState('')
   const [confirmClear, setConfirmClear] = useState(false)
   const [toolStatus, setToolStatus] = useState<ToolUpdateSnapshot | null>(null)
+  const [appUpdate, setAppUpdate] = useState<AppUpdateInfo | null>(null)
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     try {
       return localStorage.getItem('fsr:theme') === 'dark' ? 'dark' : 'light'
@@ -65,7 +66,6 @@ export default function App() {
     }
   })
   const analyzeSeqRef = useRef(0)
-  const startupPromptHandledRef = useRef(false)
   const prevThemeRef = useRef(theme)
   const tasks = useDownloadStore(s => s.tasks)
   const setTasks = useDownloadStore(s => s.setTasks)
@@ -76,6 +76,7 @@ export default function App() {
   useEffect(() => {
     const unsubscribeTasks = window.fsr.onTaskUpdate(upsert)
     const unsubscribeTools = window.fsr.onToolUpdate(setToolStatus)
+    const unsubscribeApp = window.fsr.onAppUpdate(setAppUpdate)
     window.fsr.getTasks().then(setTasks).catch(e => setError(e instanceof Error ? e.message : 'Could not load tasks.'))
     window.fsr.getSettings().then(value => {
       setSettings(value)
@@ -83,9 +84,11 @@ export default function App() {
       setKind(value.defaultKind)
     }).catch(e => setError(e instanceof Error ? e.message : 'Could not load settings.'))
     window.fsr.getToolStatus().then(setToolStatus).catch(() => {})
+    window.fsr.getAppUpdateStatus().then(setAppUpdate).catch(() => {})
     return () => {
       unsubscribeTasks()
       unsubscribeTools()
+      unsubscribeApp()
     }
   }, [setTasks, upsert])
 
@@ -119,14 +122,6 @@ export default function App() {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [showHelpModal, showUpdateModal, toolStatus?.updating])
-
-  useEffect(() => {
-    if (startupPromptHandledRef.current || !settings || !toolStatus || toolStatus.checking || !toolStatus.lastCheckedAt) return
-    startupPromptHandledRef.current = true
-    if (!settings.autoUpdateTools) return
-    const hasUpdates = (['yt-dlp', 'ffmpeg'] as const).some(id => toolStatus.tools[id].updateAvailable)
-    if (hasUpdates) setShowUpdateModal(true)
-  }, [settings, toolStatus])
 
   const activeTasks = useMemo(() => tasks.filter(t => ['queued', 'analyzing', 'downloading'].includes(t.status)), [tasks])
   const completedCount = useMemo(() => tasks.filter(t => t.status === 'completed').length, [tasks])
@@ -309,6 +304,26 @@ export default function App() {
     }
   }
 
+  async function checkForAppUpdates() {
+    setError(''); setNotice('')
+    try {
+      const next = await window.fsr.checkAppUpdate()
+      setAppUpdate(next)
+      if (next.status === 'dev-mode') setNotice('App auto-update runs in the installed build.')
+      else if (next.status === 'up-to-date') setNotice(`Downloader FSR v${next.currentVersion} is up to date.`)
+      else if (next.status === 'downloaded') setNotice(`Downloader FSR v${next.availableVersion} is ready. Restart to update.`)
+      else if (next.status === 'error' && next.error) setError(next.error)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not check for app updates.')
+    }
+  }
+
+  async function restartToUpdateApp() {
+    setError('')
+    try { await window.fsr.installAppUpdate() }
+    catch (e) { setError(e instanceof Error ? e.message : 'Could not restart to install update.') }
+  }
+
   function navigate(nextPage: Page) {
     setPage(nextPage)
     setError('')
@@ -358,6 +373,17 @@ export default function App() {
             <strong>{pageTitle(page)}</strong>
           </div>
           <div className="top-actions">
+            {appUpdate?.status === 'downloaded' && (
+              <button
+                className="topbar-pill-btn update"
+                disabled={activeTasks.length > 0}
+                onClick={() => void restartToUpdateApp()}
+                title={activeTasks.length > 0 ? 'Finish active downloads before restarting' : 'Restart and install new app version'}
+              >
+                <Download size={13} />
+                <span>Restart to update (v{appUpdate.availableVersion})</span>
+              </button>
+            )}
             <button
               className={`topbar-pill-btn ${toolUpdateCount > 0 ? 'update' : ''}`}
               onClick={() => {
@@ -679,7 +705,7 @@ export default function App() {
                           checked={settings.autoUpdateTools}
                           onChange={e => setSettings({ ...settings, autoUpdateTools: e.target.checked })}
                         />
-                        <span>Check for official updates on startup (pop-up prompt when available)</span>
+                        <span>Automatically check &amp; install official updates on startup</span>
                       </label>
                       {toolStatus && (
                         <div className="engine-grid">
@@ -735,6 +761,53 @@ export default function App() {
                           >
                             {toolStatus?.updating ? <LoaderCircle className="spin" size={14} /> : <Download size={14} />}
                             <span>{toolStatus?.updating ? 'Updating…' : `Update ${toolUpdateCount === 2 ? 'all' : 'available'}`}</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="settings-divider" />
+                  <div className="settings-section">
+                    <div className="settings-icon"><Download size={17} /></div>
+                    <div className="settings-copy">
+                      <h3>Downloader FSR application</h3>
+                      <p>
+                        Installed version <strong>v{appUpdate?.currentVersion ?? '1.0.0'}</strong>. Checks GitHub Releases (<code>nhemchan98/Downloader-FSR</code>) and downloads updates automatically.
+                      </p>
+                      {appUpdate && (
+                        <div className="engine-card" style={{ marginBottom: 12 }}>
+                          <div className="engine-card-head">
+                            <strong>App updater</strong>
+                            <span className={`engine-badge ${appUpdate.status === 'downloaded' || appUpdate.status === 'up-to-date' ? 'up-to-date' : appUpdate.status === 'error' ? 'error' : appUpdate.status === 'checking' || appUpdate.status === 'downloading' ? 'updating' : ''}`}>
+                              {appStateLabel(appUpdate.status, appUpdate.progress)}
+                            </span>
+                          </div>
+                          <div className="engine-meta">
+                            <span>Current: <b>v{appUpdate.currentVersion}</b></span>
+                            {appUpdate.availableVersion && <span>Latest: <b>v{appUpdate.availableVersion}</b></span>}
+                          </div>
+                          {appUpdate.error && <div className="engine-error">{appUpdate.error}</div>}
+                        </div>
+                      )}
+                      <div className="engine-actions">
+                        <button
+                          type="button"
+                          className="secondary-button"
+                          disabled={appUpdate?.status === 'checking' || appUpdate?.status === 'downloading'}
+                          onClick={() => void checkForAppUpdates()}
+                        >
+                          <RefreshCw className={appUpdate?.status === 'checking' ? 'spin' : ''} size={14} />
+                          <span>{appUpdate?.status === 'checking' ? 'Checking GitHub…' : 'Check for app updates'}</span>
+                        </button>
+                        {appUpdate?.status === 'downloaded' && (
+                          <button
+                            type="button"
+                            className="primary-button"
+                            disabled={activeTasks.length > 0}
+                            onClick={() => void restartToUpdateApp()}
+                          >
+                            <Download size={14} />
+                            <span>Restart &amp; Update (v{appUpdate.availableVersion})</span>
                           </button>
                         )}
                       </div>
@@ -877,6 +950,20 @@ function toolStateLabel(status: ToolUpdateSnapshot['tools']['yt-dlp']['status'])
     updating: 'Updating…',
     updated: 'Updated',
     error: 'Failed'
+  })[status]
+}
+
+function appStateLabel(status: AppUpdateInfo['status'], progress: number) {
+  if (status === 'downloading') return `Downloading ${Math.round(progress)}%`
+  return ({
+    idle: 'Ready',
+    checking: 'Checking…',
+    available: 'Update available',
+    downloading: 'Downloading…',
+    downloaded: 'Ready to install',
+    'up-to-date': 'Up to date',
+    error: 'Failed',
+    'dev-mode': 'Dev mode'
   })[status]
 }
 
