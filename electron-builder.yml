@@ -28,6 +28,7 @@ publish:
   provider: github
   owner: nhemchan98
   repo: Downloader-FSR
+  releaseType: release
 nsis:
   oneClick: false
   perMachine: false
