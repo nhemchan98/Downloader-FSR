@@ -4,8 +4,12 @@ import App from './App'
 import './styles.css'
 
 try {
-  if (localStorage.getItem('fsr:theme') === 'dark') {
-    document.documentElement.dataset.theme = 'dark'
+  const saved = localStorage.getItem('fsr:theme')
+  const isDark = saved === 'dark' || (saved === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches)
+  if (isDark) document.documentElement.dataset.theme = 'dark'
+  if (localStorage.getItem('fsr:lang') === 'km') {
+    document.documentElement.dataset.lang = 'km'
+    document.documentElement.lang = 'km'
   }
 } catch {}
 

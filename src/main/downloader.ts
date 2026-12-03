@@ -17,7 +17,9 @@ const DEFAULT_SETTINGS: AppSettings = {
   maxConcurrent: 2,
   defaultKind: 'video',
   autoUpdateTools: true,
-  minimizeToTray: false
+  minimizeToTray: false,
+  notificationsEnabled: true,
+  launchAtStartup: false
 }
 
 const persistedSettingsSchema = z.object({
@@ -25,7 +27,9 @@ const persistedSettingsSchema = z.object({
   maxConcurrent: z.number().int().min(1).max(4).optional(),
   defaultKind: z.enum(['video', 'audio']).optional(),
   autoUpdateTools: z.boolean().optional(),
-  minimizeToTray: z.boolean().optional()
+  minimizeToTray: z.boolean().optional(),
+  notificationsEnabled: z.boolean().optional(),
+  launchAtStartup: z.boolean().optional()
 })
 
 const persistedTaskSchema = z.object({
@@ -37,7 +41,7 @@ const persistedTaskSchema = z.object({
   kind: z.enum(['video', 'audio']),
   formatId: z.string(),
   includeSubtitles: z.boolean().optional(),
-  status: z.enum(['queued', 'analyzing', 'downloading', 'completed', 'failed', 'cancelled']),
+  status: z.enum(['queued', 'analyzing', 'downloading', 'paused', 'completed', 'failed', 'cancelled']),
   progress: z.number().min(0).max(100),
   speed: z.string(),
   eta: z.string(),
@@ -50,7 +54,7 @@ const persistedTaskSchema = z.object({
 
 type TaskInput = { url: string; kind: MediaKind; formatId: string; includeSubtitles?: boolean }
 type SpawnedProcess = ChildProcessByStdio<null, Readable, Readable>
-type RuntimeTask = { task: DownloadTask; child?: SpawnedProcess; cancelled?: boolean }
+type RuntimeTask = { task: DownloadTask; child?: SpawnedProcess; cancelled?: boolean; paused?: boolean }
 
 export class DownloaderService {
   private tasks = new Map<string, RuntimeTask>()
@@ -89,7 +93,9 @@ export class DownloaderService {
           maxConcurrent: parsed.data.maxConcurrent ?? DEFAULT_SETTINGS.maxConcurrent,
           defaultKind: parsed.data.defaultKind ?? DEFAULT_SETTINGS.defaultKind,
           autoUpdateTools: parsed.data.autoUpdateTools ?? DEFAULT_SETTINGS.autoUpdateTools,
-          minimizeToTray: parsed.data.minimizeToTray ?? DEFAULT_SETTINGS.minimizeToTray
+          minimizeToTray: parsed.data.minimizeToTray ?? DEFAULT_SETTINGS.minimizeToTray,
+          notificationsEnabled: parsed.data.notificationsEnabled ?? DEFAULT_SETTINGS.notificationsEnabled,
+          launchAtStartup: parsed.data.launchAtStartup ?? DEFAULT_SETTINGS.launchAtStartup
         }
       }
     } catch {
@@ -139,7 +145,9 @@ export class DownloaderService {
       maxConcurrent: Math.min(4, Math.max(1, Math.floor(next.maxConcurrent))),
       defaultKind: next.defaultKind,
       autoUpdateTools: Boolean(next.autoUpdateTools),
-      minimizeToTray: Boolean(next.minimizeToTray)
+      minimizeToTray: Boolean(next.minimizeToTray),
+      notificationsEnabled: Boolean(next.notificationsEnabled),
+      launchAtStartup: Boolean(next.launchAtStartup)
     }
     this.persist()
     this.pump()
@@ -381,6 +389,69 @@ export class DownloaderService {
     }
   }
 
+  pause(id: string) {
+    const runtime = this.tasks.get(id)
+    if (!runtime || runtime.cancelled || runtime.paused) return
+    if (!['queued', 'analyzing', 'downloading'].includes(runtime.task.status)) return
+
+    runtime.paused = true
+    this.queue = this.queue.filter(x => x !== id)
+    if (runtime.child) {
+      const child = runtime.child
+      runtime.child = undefined
+      this.killChildTree(child)
+    }
+    runtime.task.status = 'paused'
+    runtime.task.speed = ''
+    runtime.task.eta = ''
+    this.emit(runtime.task)
+  }
+
+  resume(id: string) {
+    const runtime = this.tasks.get(id)
+    if (runtime && runtime.task.status === 'paused') {
+      runtime.paused = false
+      runtime.cancelled = false
+      runtime.task.status = 'queued'
+      runtime.task.error = null
+      if (!this.queue.includes(id)) this.queue.push(id)
+      this.emit(runtime.task)
+      this.pump()
+      return
+    }
+    const fromHistory = this.history.find(item => item.id === id && item.status === 'paused')
+    if (fromHistory) {
+      const resumed: DownloadTask = { ...fromHistory, status: 'queued', error: null }
+      this.history = this.history.filter(item => item.id !== id)
+      this.tasks.set(id, { task: resumed })
+      this.queue.push(id)
+      this.emit(resumed)
+      this.persist()
+      this.pump()
+    }
+  }
+
+  pauseAll() {
+    for (const id of [...this.tasks.keys()]) {
+      this.pause(id)
+    }
+  }
+
+  resumeAll() {
+    for (const [id, runtime] of this.tasks.entries()) {
+      if (runtime.task.status === 'paused') this.resume(id)
+    }
+    for (const item of [...this.history]) {
+      if (item.status === 'paused') this.resume(item.id)
+    }
+  }
+
+  clearCompleted() {
+    const before = this.history.length
+    this.history = this.history.filter(item => item.status !== 'completed')
+    if (this.history.length !== before) this.persist()
+  }
+
   removeTask(id: string) {
     if (this.tasks.has(id)) return
     const before = this.history.length
@@ -524,7 +595,7 @@ export class DownloaderService {
       this.persist()
       this.onDownloadComplete?.({ ...task })
     } catch (error) {
-      if (!runtime.cancelled) {
+      if (!runtime.cancelled && !runtime.paused) {
         task.status = 'failed'
         task.speed = ''
         task.eta = ''
@@ -533,6 +604,15 @@ export class DownloaderService {
         this.persist()
       }
     } finally {
+      if (runtime.paused && !runtime.cancelled) {
+        task.status = 'paused'
+        task.speed = ''
+        task.eta = ''
+        this.emit(task)
+        this.running = Math.max(0, this.running - 1)
+        this.pump()
+        return
+      }
       if (runtime.cancelled) {
         task.status = 'cancelled'
         task.speed = ''

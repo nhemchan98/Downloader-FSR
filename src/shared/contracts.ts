@@ -1,5 +1,5 @@
 export type MediaKind = 'video' | 'audio'
-export type DownloadStatus = 'queued' | 'analyzing' | 'downloading' | 'completed' | 'failed' | 'cancelled'
+export type DownloadStatus = 'queued' | 'analyzing' | 'downloading' | 'paused' | 'completed' | 'failed' | 'cancelled'
 export interface MediaFormat { formatId: string; ext: string; resolution: string; note: string; filesize?: number; hasAudio: boolean; hasVideo: boolean }
 export interface PlaylistEntry { url: string; title: string; duration: number | null }
 export interface MediaInfo {
@@ -25,6 +25,8 @@ export interface AppSettings {
   defaultKind: MediaKind
   autoUpdateTools: boolean
   minimizeToTray: boolean
+  notificationsEnabled: boolean
+  launchAtStartup: boolean
 }
 export type ToolId = 'yt-dlp' | 'ffmpeg'
 export type ToolSource = 'userData' | 'bundled' | 'path' | 'missing'
@@ -60,6 +62,11 @@ export interface AppApi {
   enqueueBatch(inputs: Array<{ url: string; kind: MediaKind; formatId: string; includeSubtitles?: boolean }>): Promise<DownloadTask[]>
   cancel(taskId: string): Promise<void>
   cancelAll(): Promise<void>
+  pause(taskId: string): Promise<void>
+  resume(taskId: string): Promise<void>
+  pauseAll(): Promise<void>
+  resumeAll(): Promise<void>
+  clearCompleted(): Promise<void>
   removeTask(taskId: string): Promise<void>
   clearHistory(): Promise<void>
   getTasks(): Promise<DownloadTask[]>

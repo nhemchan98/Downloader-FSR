@@ -1,15 +1,19 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
-  Check, ChevronDown, CircleHelp, ClipboardPaste, Cpu, Download, ExternalLink,
-  FileAudio, FileVideo, FolderOpen, Gauge, History, Home, Link2, ListPlus, LoaderCircle, Moon, Music2,
-  Play, Plus, RefreshCw, RotateCcw, Search, Settings2, ShieldCheck, SlidersHorizontal, Sun, Trash2, Video, X
+  Bell, Check, ChevronDown, CircleHelp, ClipboardPaste, Cpu, Download, ExternalLink,
+  FileAudio, FileVideo, FolderOpen, Gauge, History, Home, Link2, ListPlus, LoaderCircle, Monitor, Moon, Music2,
+  PanelLeftClose, PanelLeftOpen, Pause, Play, Plus, RefreshCw, RotateCcw, Search, Settings2, ShieldCheck,
+  SlidersHorizontal, Sun, Trash2, Video, X
 } from 'lucide-react'
-import type { AppSettings, AppUpdateInfo, MediaFormat, MediaInfo, MediaKind, DownloadTask, ToolId, ToolSource, ToolUpdateSnapshot } from '../../shared/contracts'
+import type { AppSettings, AppUpdateInfo, DownloadTask, MediaFormat, MediaInfo, MediaKind, ToolId, ToolSource, ToolUpdateSnapshot } from '../../shared/contracts'
+import { ConfirmDialog } from './components/ConfirmDialog'
+import { TaskList } from './components/TaskList'
+import { formatVersionNotice, translations, type Lang } from './i18n'
 import { useDownloadStore } from './stores/download-store'
-import { translations, type Lang } from './i18n'
 import appLogo from './assets/logo.png'
 
 type Page = 'home' | 'downloads' | 'history' | 'settings'
+type ThemeMode = 'light' | 'dark' | 'system'
 
 const formatDuration = (seconds: number | null) => {
   if (seconds == null || !Number.isFinite(seconds)) return '—'
@@ -30,17 +34,9 @@ const formatBytes = (bytes?: number) => {
   return `${(bytes / 1073741824).toFixed(2)} GB`
 }
 
-const statusLabel: Record<DownloadTask['status'], string> = {
-  queued: 'Queued',
-  analyzing: 'Preparing',
-  downloading: 'Downloading',
-  completed: 'Completed',
-  failed: 'Failed',
-  cancelled: 'Cancelled'
-}
-
 export default function App() {
   const [page, setPage] = useState<Page>('home')
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [url, setUrl] = useState('')
   const [analyzedUrl, setAnalyzedUrl] = useState('')
   const [kind, setKind] = useState<MediaKind>('video')
@@ -55,17 +51,22 @@ export default function App() {
   const [notice, setNotice] = useState('')
   const [showHelpModal, setShowHelpModal] = useState(false)
   const [showUpdateModal, setShowUpdateModal] = useState(false)
+  const [confirmClear, setConfirmClear] = useState(false)
+  const [confirmCancelAll, setConfirmCancelAll] = useState(false)
   const [settings, setSettings] = useState<AppSettings | null>(null)
   const [savedCapacity, setSavedCapacity] = useState(2)
   const [saving, setSaving] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [historyQuery, setHistoryQuery] = useState('')
-  const [confirmClear, setConfirmClear] = useState(false)
+  const [platformFilter, setPlatformFilter] = useState<'all' | 'YouTube' | 'Facebook' | 'TikTok'>('all')
+  const [formatFilter, setFormatFilter] = useState<'all' | 'video' | 'audio'>('all')
+  const [statusFilter, setStatusFilter] = useState<'all' | 'completed' | 'failed' | 'cancelled'>('all')
   const [toolStatus, setToolStatus] = useState<ToolUpdateSnapshot | null>(null)
   const [appUpdate, setAppUpdate] = useState<AppUpdateInfo | null>(null)
-  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
+  const [theme, setTheme] = useState<ThemeMode>(() => {
     try {
-      return localStorage.getItem('fsr:theme') === 'dark' ? 'dark' : 'light'
+      const saved = localStorage.getItem('fsr:theme')
+      return saved === 'dark' || saved === 'system' ? saved : 'light'
     } catch {
       return 'light'
     }
@@ -80,11 +81,13 @@ export default function App() {
   const t = translations[lang]
   const analyzeSeqRef = useRef(0)
   const prevThemeRef = useRef(theme)
+  const urlInputRef = useRef<HTMLInputElement>(null)
   const tasks = useDownloadStore(s => s.tasks)
   const setTasks = useDownloadStore(s => s.setTasks)
   const upsert = useDownloadStore(s => s.upsert)
   const removeFromStore = useDownloadStore(s => s.remove)
   const clearStoreHistory = useDownloadStore(s => s.clearHistory)
+  const clearStoreCompleted = useDownloadStore(s => s.clearCompleted)
 
   useEffect(() => {
     const unsubscribeTasks = window.fsr.onTaskUpdate(upsert)
@@ -107,41 +110,65 @@ export default function App() {
 
   useLayoutEffect(() => {
     const root = document.documentElement
+    const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)')
+    const applyTheme = (mode: ThemeMode, withGuard: boolean) => {
+      const resolved = mode === 'system' ? (mediaQuery.matches ? 'dark' : 'light') : mode
+      if (withGuard) root.classList.add('theme-switching')
+      root.dataset.theme = resolved
+      if (withGuard) {
+        void root.offsetHeight
+        requestAnimationFrame(() => requestAnimationFrame(() => root.classList.remove('theme-switching')))
+      }
+    }
+
     const switched = prevThemeRef.current !== theme
     prevThemeRef.current = theme
-    let rafId = 0
-    if (switched) root.classList.add('theme-switching')
-    root.dataset.theme = theme
-    if (switched) {
-      void root.offsetHeight
-      rafId = requestAnimationFrame(() => {
-        rafId = requestAnimationFrame(() => root.classList.remove('theme-switching'))
-      })
-    }
+    applyTheme(theme, switched)
     try { localStorage.setItem('fsr:theme', theme) } catch {}
+
+    const onSystemChange = () => {
+      if (theme === 'system') applyTheme('system', true)
+    }
+    mediaQuery.addEventListener('change', onSystemChange)
     return () => {
-      if (rafId) cancelAnimationFrame(rafId)
+      mediaQuery.removeEventListener('change', onSystemChange)
       root.classList.remove('theme-switching')
     }
   }, [theme])
 
   useEffect(() => {
+    document.documentElement.dataset.lang = lang
+    document.documentElement.lang = lang
     try { localStorage.setItem('fsr:lang', lang) } catch {}
   }, [lang])
 
   useEffect(() => {
-    if (!showHelpModal && !showUpdateModal) return
+    if (!showHelpModal && !showUpdateModal && !confirmClear && !confirmCancelAll) return
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
       if (showHelpModal) setShowHelpModal(false)
+      if (confirmClear) setConfirmClear(false)
+      if (confirmCancelAll) setConfirmCancelAll(false)
       if (showUpdateModal && !toolStatus?.updating) setShowUpdateModal(false)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [showHelpModal, showUpdateModal, toolStatus?.updating])
+  }, [showHelpModal, showUpdateModal, confirmClear, confirmCancelAll, toolStatus?.updating])
 
-  const activeTasks = useMemo(() => tasks.filter(t => ['queued', 'analyzing', 'downloading'].includes(t.status)), [tasks])
-  const completedCount = useMemo(() => tasks.filter(t => t.status === 'completed').length, [tasks])
+  const queueTasks = useMemo(() => tasks.filter(x => ['queued', 'analyzing', 'downloading', 'paused'].includes(x.status)), [tasks])
+  const runningTasks = useMemo(() => tasks.filter(x => ['queued', 'analyzing', 'downloading'].includes(x.status)), [tasks])
+  const pausedTasks = useMemo(() => tasks.filter(x => x.status === 'paused'), [tasks])
+  const pendingCount = useMemo(() => tasks.filter(x => x.status === 'queued').length, [tasks])
+  const completedCount = useMemo(() => tasks.filter(x => x.status === 'completed').length, [tasks])
+  const overallProgress = useMemo(() => {
+    if (!queueTasks.length) return 0
+    return Math.round(queueTasks.reduce((acc, item) => acc + item.progress, 0) / queueTasks.length)
+  }, [queueTasks])
+  const activeSpeed = useMemo(() => {
+    const downloading = tasks.find(x => x.status === 'downloading' && x.speed)
+    return downloading?.speed || '—'
+  }, [tasks])
+
   const toolUpdateCount = useMemo(() => {
     if (!toolStatus) return 0
     return (['yt-dlp', 'ffmpeg'] as const).filter(id => toolStatus.tools[id].updateAvailable).length
@@ -151,15 +178,22 @@ export default function App() {
     const id = (['yt-dlp', 'ffmpeg'] as const).find(item => toolStatus.tools[item].status === 'updating')
     return id ? toolStatus.tools[id] : null
   }, [toolStatus])
+
   const historyTasks = useMemo(() => {
     const q = historyQuery.trim().toLowerCase()
-    return tasks.filter(t => {
-      if (!['completed', 'failed', 'cancelled'].includes(t.status)) return false
+    return tasks.filter(item => {
+      if (!['completed', 'failed', 'cancelled'].includes(item.status)) return false
+      if (platformFilter !== 'all' && item.platform !== platformFilter) return false
+      if (formatFilter !== 'all' && item.kind !== formatFilter) return false
+      if (statusFilter !== 'all' && item.status !== statusFilter) return false
       if (!q) return true
-      return t.title.toLowerCase().includes(q) || t.platform.toLowerCase().includes(q) || t.kind.toLowerCase().includes(q)
+      const fileName = item.filePath?.split(/[\\/]/).pop()?.toLowerCase() ?? ''
+      return item.title.toLowerCase().includes(q) || fileName.includes(q) || item.platform.toLowerCase().includes(q) || item.kind.toLowerCase().includes(q)
     })
-  }, [tasks, historyQuery])
+  }, [tasks, historyQuery, platformFilter, formatFilter, statusFilter])
+
   const recentTasks = tasks.slice(0, 4)
+
   const videoQualities = useMemo(() => {
     if (!media) return []
     const grouped = new Map<string, { format: MediaFormat; height: number }>()
@@ -210,7 +244,7 @@ export default function App() {
     if (analyzing) return
     const targetUrl = (overrideUrl ?? url).trim()
     setError(''); setNotice(''); setMedia(null); setAnalyzedUrl(''); setSelectedPlaylistUrls([])
-    if (!targetUrl) { setError('Paste a video or audio link first.'); return }
+    if (!targetUrl) { setError('Paste a video or playlist URL first.'); return }
     const seq = ++analyzeSeqRef.current
     setAnalyzing(true)
     try {
@@ -333,6 +367,30 @@ export default function App() {
     }
   }
 
+  async function pauseTask(id: string) {
+    setError('')
+    try { await window.fsr.pause(id) }
+    catch (e) { setError(e instanceof Error ? e.message : 'Could not pause download.') }
+  }
+
+  async function resumeTask(id: string) {
+    setError('')
+    try { await window.fsr.resume(id) }
+    catch (e) { setError(e instanceof Error ? e.message : 'Could not resume download.') }
+  }
+
+  async function pauseAllTasks() {
+    setError('')
+    try { await window.fsr.pauseAll() }
+    catch (e) { setError(e instanceof Error ? e.message : 'Could not pause downloads.') }
+  }
+
+  async function resumeAllTasks() {
+    setError('')
+    try { await window.fsr.resumeAll() }
+    catch (e) { setError(e instanceof Error ? e.message : 'Could not resume downloads.') }
+  }
+
   async function cancelTask(id: string) {
     setError('')
     try { await window.fsr.cancel(id) }
@@ -343,6 +401,7 @@ export default function App() {
     setError('')
     try {
       await window.fsr.cancelAll()
+      setConfirmCancelAll(false)
       setNotice('Cancelled active downloads.')
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not cancel downloads.')
@@ -378,6 +437,17 @@ export default function App() {
     }
   }
 
+  async function clearCompletedTasks() {
+    setError('')
+    try {
+      await window.fsr.clearCompleted()
+      clearStoreCompleted()
+      setNotice('Cleared completed downloads from history.')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not clear completed items.')
+    }
+  }
+
   async function clearHistory() {
     setError('')
     try {
@@ -387,6 +457,16 @@ export default function App() {
       setNotice('Download history cleared.')
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not clear history.')
+    }
+  }
+
+  async function copyTaskLink(taskUrl: string) {
+    setError('')
+    try {
+      await navigator.clipboard.writeText(taskUrl)
+      setNotice('Link copied to clipboard.')
+    } catch {
+      setError('Could not copy link.')
     }
   }
 
@@ -428,7 +508,7 @@ export default function App() {
       const next = await window.fsr.updateTools(toolId)
       setToolStatus(next)
       const targets: ToolId[] = toolId ? [toolId] : ['yt-dlp', 'ffmpeg']
-      const failed = targets.map(id => next.tools[id]).find(t => t.status === 'error' && t.error)
+      const failed = targets.map(id => next.tools[id]).find(item => item.status === 'error' && item.error)
       if (failed?.error) {
         setError(failed.error)
         return false
@@ -447,7 +527,7 @@ export default function App() {
       const next = await window.fsr.checkAppUpdate()
       setAppUpdate(next)
       if (next.status === 'dev-mode') setNotice('App auto-update runs in the installed build.')
-      else if (next.status === 'up-to-date') setNotice(`Downloader FSR v${next.currentVersion} is up to date.`)
+      else if (next.status === 'up-to-date') setNotice(formatVersionNotice(t.latestVersionNotice, next.currentVersion))
       else if (next.status === 'downloaded') setNotice(`Downloader FSR v${next.availableVersion} is ready. Restart to update.`)
       else if (next.status === 'error' && next.error) setError(next.error)
     } catch (e) {
@@ -466,30 +546,48 @@ export default function App() {
     setError('')
     setNotice('')
     setConfirmClear(false)
+    setConfirmCancelAll(false)
+  }
+
+  function cycleTheme() {
+    setTheme(prev => (prev === 'light' ? 'dark' : prev === 'dark' ? 'system' : 'light'))
   }
 
   return (
     <div className="app-shell">
-      <aside className="sidebar">
+      <aside className={`sidebar ${sidebarCollapsed ? 'collapsed' : ''}`}>
         <div className="brand">
-          <div className="brand-mark"><img src={appLogo} alt="Downloader FSR" /></div>
-          <div className="brand-text">
-            <div className="brand-name">Downloader <span>FSR</span></div>
-            <div className="brand-sub">{t.mediaSaver}</div>
-          </div>
+          {!sidebarCollapsed && (
+            <>
+              <div className="brand-mark"><img src={appLogo} alt="Downloader FSR" /></div>
+              <div className="brand-text">
+                <div className="brand-name">Downloader <span>FSR</span></div>
+                <div className="brand-sub">{t.mediaSaver}</div>
+              </div>
+            </>
+          )}
+          <button
+            type="button"
+            className="icon-button small sidebar-collapse-btn"
+            onClick={() => setSidebarCollapsed(c => !c)}
+            title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          >
+            {sidebarCollapsed ? <PanelLeftOpen size={16} strokeWidth={1.8} /> : <PanelLeftClose size={16} strokeWidth={1.8} />}
+          </button>
         </div>
 
         <nav className="nav-list">
-          <NavButton icon={<Home size={17} />} label={t.home} active={page === 'home'} onClick={() => navigate('home')} />
-          <NavButton icon={<Download size={17} />} label={t.queue} count={activeTasks.length} active={page === 'downloads'} onClick={() => navigate('downloads')} />
-          <NavButton icon={<History size={17} />} label={t.history} active={page === 'history'} onClick={() => navigate('history')} />
-          <NavButton icon={<Settings2 size={17} />} label={t.settings} count={toolUpdateCount} active={page === 'settings'} onClick={() => navigate('settings')} />
+          <NavButton icon={<Home size={18} strokeWidth={1.8} />} label={t.home} active={page === 'home'} onClick={() => navigate('home')} />
+          <NavButton icon={<Download size={18} strokeWidth={1.8} />} label={t.queue} count={queueTasks.length} active={page === 'downloads'} onClick={() => navigate('downloads')} />
+          <NavButton icon={<History size={18} strokeWidth={1.8} />} label={t.history} active={page === 'history'} onClick={() => navigate('history')} />
+          <NavButton icon={<Settings2 size={18} strokeWidth={1.8} />} label={t.settings} count={toolUpdateCount} active={page === 'settings'} onClick={() => navigate('settings')} />
         </nav>
 
         <div className="sidebar-spacer" />
 
-        <button className="sidebar-folder-btn" onClick={() => void openDownloadsFolder()}>
-          <FolderOpen size={15} />
+        <button className="sidebar-folder-btn" onClick={() => void openDownloadsFolder()} title={t.openDownloads}>
+          <FolderOpen size={17} strokeWidth={1.8} />
           <span>{t.openDownloads}</span>
         </button>
       </aside>
@@ -499,28 +597,24 @@ export default function App() {
           <div className="breadcrumb">
             <span className="crumb-root">Downloader FSR</span>
             <span className="crumb-sep">/</span>
-            <strong>{pageTitle(page)}</strong>
+            <strong>{({ home: t.home, downloads: t.queue, history: t.history, settings: t.settings })[page]}</strong>
           </div>
           <div className="top-actions">
             {appUpdate?.status === 'downloading' && (
-              <button
-                className="topbar-pill-btn update"
-                onClick={() => navigate('settings')}
-                title="Downloading application update"
-              >
-                <LoaderCircle className="spin" size={13} />
+              <button className="topbar-pill-btn update" onClick={() => navigate('settings')} title="Downloading application update">
+                <LoaderCircle className="spin" size={14} strokeWidth={1.8} />
                 <span>Updating app {Math.round(appUpdate.progress)}%</span>
               </button>
             )}
             {appUpdate?.status === 'downloaded' && (
               <button
                 className="topbar-pill-btn update"
-                disabled={activeTasks.length > 0}
+                disabled={runningTasks.length > 0}
                 onClick={() => void restartToUpdateApp()}
-                title={activeTasks.length > 0 ? 'Finish active downloads before restarting' : 'Restart and install new app version'}
+                title={runningTasks.length > 0 ? 'Finish active downloads before restarting' : 'Restart and install new app version'}
               >
-                <Download size={13} />
-                <span>Restart to update (v{appUpdate.availableVersion})</span>
+                <Download size={14} strokeWidth={1.8} />
+                <span>{t.restartAndUpdate} (v{appUpdate.availableVersion})</span>
               </button>
             )}
             <button
@@ -529,10 +623,10 @@ export default function App() {
                 if (toolUpdateCount > 0 || toolStatus?.updating) setShowUpdateModal(true)
                 else navigate('settings')
               }}
-              title="Core engine status & updates"
+              title="Download engine status & updates"
             >
               {toolStatus?.checking || toolStatus?.updating ? (
-                <LoaderCircle className="spin" size={13} />
+                <LoaderCircle className="spin" size={14} strokeWidth={1.8} />
               ) : (
                 <span className={`topbar-dot ${toolUpdateCount > 0 ? 'update' : 'ready'}`} />
               )}
@@ -550,14 +644,14 @@ export default function App() {
             </button>
             <button
               className="icon-button"
-              title={theme === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}
-              onClick={() => setTheme(t => (t === 'light' ? 'dark' : 'light'))}
-              aria-label="Toggle theme"
+              title={`Theme: ${theme}`}
+              onClick={cycleTheme}
+              aria-label="Cycle theme"
             >
-              {theme === 'light' ? <Moon size={16} /> : <Sun size={16} />}
+              {theme === 'light' ? <Sun size={17} strokeWidth={1.8} /> : theme === 'dark' ? <Moon size={17} strokeWidth={1.8} /> : <Monitor size={17} strokeWidth={1.8} />}
             </button>
-            <button className="icon-button" title="Help & tips" onClick={() => setShowHelpModal(true)}>
-              <CircleHelp size={17} />
+            <button className="icon-button" title="Help & tips" onClick={() => setShowHelpModal(true)} aria-label="Help">
+              <CircleHelp size={18} strokeWidth={1.8} />
             </button>
           </div>
         </header>
@@ -566,14 +660,14 @@ export default function App() {
           {error && (
             <div className="alert error-alert">
               <span className="alert-text">{error}</span>
-              <button className="alert-close" onClick={() => setError('')} aria-label="Dismiss error"><X size={14} /></button>
+              <button className="alert-close" onClick={() => setError('')} aria-label="Dismiss error"><X size={15} strokeWidth={1.8} /></button>
             </div>
           )}
           {notice && (
             <div className="alert success-alert">
-              <Check size={15} />
+              <Check size={16} strokeWidth={1.8} />
               <span className="alert-text">{notice}</span>
-              <button className="alert-close" onClick={() => setNotice('')} aria-label="Dismiss notice"><X size={14} /></button>
+              <button className="alert-close" onClick={() => setNotice('')} aria-label="Dismiss notice"><X size={15} strokeWidth={1.8} /></button>
             </div>
           )}
 
@@ -585,17 +679,18 @@ export default function App() {
                   <p>{t.heroSub}</p>
                 </div>
                 <div className="platform-chips">
-                  <PlatformPill name="YouTube" color="red" />
-                  <PlatformPill name="Facebook" color="blue" />
-                  <PlatformPill name="TikTok" color="white" />
+                  <PlatformPill name="YouTube" color="red" onClick={() => urlInputRef.current?.focus()} />
+                  <PlatformPill name="Facebook" color="blue" onClick={() => urlInputRef.current?.focus()} />
+                  <PlatformPill name="TikTok" color="white" onClick={() => urlInputRef.current?.focus()} />
                 </div>
               </div>
 
               <section className="download-panel">
                 {!batchMode ? (
                   <div className="url-entry">
-                    <Link2 size={18} className="url-icon" />
+                    <Link2 size={18} strokeWidth={1.8} className="url-icon" />
                     <input
+                      ref={urlInputRef}
                       value={url}
                       onChange={e => setUrl(e.target.value)}
                       onKeyDown={e => { if (e.key === 'Enter' && !analyzing) void analyze() }}
@@ -604,31 +699,31 @@ export default function App() {
                     />
                     {url && (
                       <button className="url-clear-btn" onClick={() => setUrl('')} title="Clear link" aria-label="Clear link">
-                        <X size={15} />
+                        <X size={15} strokeWidth={1.8} />
                       </button>
                     )}
-                    <button className="paste-button" onClick={() => void pasteFromClipboard()} type="button" title="Paste from clipboard">
-                      <ClipboardPaste size={15} />
+                    <button className="paste-button" onClick={() => void pasteFromClipboard()} type="button" title={t.paste}>
+                      <ClipboardPaste size={16} strokeWidth={1.8} />
                       <span>{t.paste}</span>
                     </button>
                     <button
                       className="paste-button"
                       onClick={() => { setBatchMode(true); setMedia(null); setAnalyzedUrl(''); setError('') }}
                       type="button"
-                      title="Paste multiple links at once"
+                      title={t.batch}
                     >
-                      <ListPlus size={15} />
+                      <ListPlus size={16} strokeWidth={1.8} />
                       <span>{t.batch}</span>
                     </button>
                     <button className="analyze-button" onClick={() => void analyze()} disabled={analyzing}>
-                      {analyzing ? <LoaderCircle className="spin" size={16} /> : <Search size={15} />}
+                      {analyzing ? <LoaderCircle className="spin" size={16} strokeWidth={1.8} /> : <Search size={16} strokeWidth={1.8} />}
                       <span>{analyzing ? t.checking : t.checkLink}</span>
                     </button>
                   </div>
                 ) : (
                   <div className="batch-panel">
                     <div className="batch-head">
-                      <strong>Batch links (one URL per line, up to 50)</strong>
+                      <strong>{t.batch} (one HTTPS URL per line, up to 50)</strong>
                       <button type="button" className="text-button" onClick={() => { setBatchMode(false); setError('') }}>
                         Single link
                       </button>
@@ -643,10 +738,10 @@ export default function App() {
                     <div className="preview-controls" style={{ marginTop: 10 }}>
                       <div className="segmented">
                         <button className={kind === 'video' ? 'selected' : ''} onClick={() => setKind('video')}>
-                          <Video size={15} /> Video (MP4)
+                          <Video size={16} strokeWidth={1.8} /> Video (MP4)
                         </button>
                         <button className={kind === 'audio' ? 'selected' : ''} onClick={() => setKind('audio')}>
-                          <Music2 size={15} /> Audio (MP3)
+                          <Music2 size={16} strokeWidth={1.8} /> Audio (MP3)
                         </button>
                       </div>
                       {kind === 'video' && (
@@ -656,8 +751,8 @@ export default function App() {
                         </label>
                       )}
                       <button className="primary-button" onClick={() => void startBatchDownload()} disabled={submitting}>
-                        <Download size={15} />
-                        <span>{submitting ? 'Adding…' : `Add ${extractBatchLinks(batchText).length || ''} to queue`.trim()}</span>
+                        <Download size={16} strokeWidth={1.8} />
+                        <span>{submitting ? t.adding : `${t.download} (${extractBatchLinks(batchText).length})`}</span>
                       </button>
                     </div>
                   </div>
@@ -666,7 +761,7 @@ export default function App() {
                 {media && !batchMode && (
                   <div className="media-preview">
                     <div className="preview-thumb">
-                      {media.thumbnail ? <img src={media.thumbnail} alt="" /> : <FileVideo size={26} />}
+                      {media.thumbnail ? <img src={media.thumbnail} alt="" /> : <FileVideo size={26} strokeWidth={1.8} />}
                       <span>{media.playlistItems?.length ? `${media.playlistItems.length} videos` : formatDuration(media.duration)}</span>
                     </div>
                     <div className="preview-info">
@@ -681,24 +776,16 @@ export default function App() {
                       </small>
                     </div>
                     <button className="clear-preview" onClick={() => { setMedia(null); setAnalyzedUrl(''); setSelectedPlaylistUrls([]) }} title="Close preview" aria-label="Close preview">
-                      <X size={16} />
+                      <X size={16} strokeWidth={1.8} />
                     </button>
 
                     {media.playlistItems && media.playlistItems.length > 0 && (
                       <div className="playlist-box">
                         <div className="playlist-actions">
-                          <button
-                            type="button"
-                            className="text-button"
-                            onClick={() => setSelectedPlaylistUrls(media.playlistItems!.map(i => i.url))}
-                          >
+                          <button type="button" className="text-button" onClick={() => setSelectedPlaylistUrls(media.playlistItems!.map(i => i.url))}>
                             Select all
                           </button>
-                          <button
-                            type="button"
-                            className="text-button"
-                            onClick={() => setSelectedPlaylistUrls([])}
-                          >
+                          <button type="button" className="text-button" onClick={() => setSelectedPlaylistUrls([])}>
                             Deselect all
                           </button>
                         </div>
@@ -729,10 +816,10 @@ export default function App() {
                     <div className="preview-controls">
                       <div className="segmented">
                         <button className={kind === 'video' ? 'selected' : ''} onClick={() => setKind('video')}>
-                          <Video size={15} /> Video (MP4)
+                          <Video size={16} strokeWidth={1.8} /> Video (MP4)
                         </button>
                         <button className={kind === 'audio' ? 'selected' : ''} onClick={() => setKind('audio')}>
-                          <Music2 size={15} /> Audio (MP3)
+                          <Music2 size={16} strokeWidth={1.8} /> Audio (MP3)
                         </button>
                       </div>
                       {kind === 'video' && !media.playlistItems?.length ? (
@@ -749,16 +836,16 @@ export default function App() {
                               )
                             })}
                           </select>
-                          <ChevronDown size={15} />
+                          <ChevronDown size={15} strokeWidth={1.8} />
                         </label>
                       ) : kind === 'audio' ? (
                         <div className="audio-format">
-                          <FileAudio size={15} />
+                          <FileAudio size={16} strokeWidth={1.8} />
                           <span>MP3 · Best audio quality</span>
                         </div>
                       ) : (
                         <div className="audio-format">
-                          <Video size={15} />
+                          <Video size={16} strokeWidth={1.8} />
                           <span>MP4 · Best quality (Auto)</span>
                         </div>
                       )}
@@ -769,7 +856,7 @@ export default function App() {
                         </label>
                       )}
                       <button className="primary-button" onClick={() => void startDownload()} disabled={submitting}>
-                        <Download size={15} />
+                        <Download size={16} strokeWidth={1.8} />
                         <span>
                           {submitting
                             ? t.adding
@@ -784,25 +871,28 @@ export default function App() {
               </section>
 
               <div className="stats-grid">
-                <StatCard icon={<Download size={16} />} label={t.activeNow} value={String(activeTasks.length)} onClick={() => navigate('downloads')} />
-                <StatCard icon={<Check size={16} />} label={t.completed} value={String(completedCount)} onClick={() => navigate('history')} />
-                <StatCard icon={<Gauge size={16} />} label={t.maxParallel} value={`${savedCapacity}`} onClick={() => navigate('settings')} />
+                <StatCard icon={<Download size={18} strokeWidth={1.8} />} label={t.activeDownloads} value={String(runningTasks.length)} onClick={() => navigate('downloads')} />
+                <StatCard icon={<Check size={18} strokeWidth={1.8} />} label={t.completed} value={String(completedCount)} onClick={() => navigate('history')} />
+                <StatCard icon={<Gauge size={18} strokeWidth={1.8} />} label={t.concurrentDownloads} value={`${savedCapacity}`} onClick={() => navigate('settings')} />
               </div>
 
               <div className="section-heading">
-                <div>
-                  <h3>{t.recentDownloads}</h3>
-                </div>
+                <div><h3>{t.recentDownloads}</h3></div>
                 <button className="text-button" onClick={() => navigate('history')}>
-                  {t.viewAll} <ExternalLink size={13} />
+                  {t.viewAll} <ExternalLink size={14} strokeWidth={1.8} />
                 </button>
               </div>
               <TaskList
                 tasks={recentTasks}
+                t={t}
+                onPause={id => void pauseTask(id)}
+                onResume={id => void resumeTask(id)}
                 onCancel={id => void cancelTask(id)}
                 onOpen={path => void openTaskFile(path)}
                 onReveal={path => void revealTaskFile(path)}
-                onRetry={task => void retryTask(task)}
+                onRetry={item => void retryTask(item)}
+                onCopyLink={link => void copyTaskLink(link)}
+                emptyTitle={t.emptyTitle}
                 emptyText={t.emptyRecent}
               />
             </>
@@ -811,25 +901,76 @@ export default function App() {
           {page === 'downloads' && (
             <>
               <PageHeader title={t.queueTitle} subtitle={t.queueSub} />
-              <div className="queue-summary">
-                <div><span className="summary-dot active-dot" /> {activeTasks.length} {t.activeNow}</div>
-                <div><span className="summary-dot done-dot" /> {completedCount} {t.completed}</div>
-                <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 10 }}>
-                  {activeTasks.length > 0 && (
-                    <button className="secondary-button" onClick={() => void cancelAllTasks()}>
-                      <X size={14} /> {t.cancelAll}
+              <div className="download-center-card">
+                <div className="dc-metrics">
+                  <div className="dc-metric">
+                    <span>{t.overallProgress}</span>
+                    <strong>{overallProgress}%</strong>
+                  </div>
+                  <div className="dc-metric">
+                    <span>{t.totalDownloads}</span>
+                    <strong>{tasks.length}</strong>
+                  </div>
+                  <div className="dc-metric">
+                    <span>{t.activeCountLabel}</span>
+                    <strong>{runningTasks.length}</strong>
+                  </div>
+                  <div className="dc-metric">
+                    <span>{t.queuedDownloads}</span>
+                    <strong>{pendingCount}</strong>
+                  </div>
+                  <div className="dc-metric">
+                    <span>{t.downloadSpeed}</span>
+                    <strong>{activeSpeed}</strong>
+                  </div>
+                </div>
+                <div className="dc-actions">
+                  {runningTasks.length > 0 && (
+                    <button type="button" className="secondary-button" onClick={() => void pauseAllTasks()}>
+                      <Pause size={15} strokeWidth={1.8} /> {t.pauseAll}
                     </button>
                   )}
-                  <button className="text-button" onClick={() => navigate('home')}><Plus size={15} /> {t.newDownload}</button>
+                  {pausedTasks.length > 0 && (
+                    <button type="button" className="primary-button" onClick={() => void resumeAllTasks()}>
+                      <Play size={15} strokeWidth={1.8} /> {t.resumeAll}
+                    </button>
+                  )}
+                  <button type="button" className="secondary-button" onClick={() => void openDownloadsFolder()}>
+                    <FolderOpen size={15} strokeWidth={1.8} /> {t.openFolder}
+                  </button>
+                  {completedCount > 0 && (
+                    <button type="button" className="secondary-button" onClick={() => void clearCompletedTasks()}>
+                      <Check size={15} strokeWidth={1.8} /> {t.clearCompleted}
+                    </button>
+                  )}
+                  {queueTasks.length > 0 && (
+                    <button type="button" className="danger-button" onClick={() => setConfirmCancelAll(true)}>
+                      <X size={15} strokeWidth={1.8} /> {t.cancelAll}
+                    </button>
+                  )}
+                  <button type="button" className="text-button" onClick={() => navigate('home')}>
+                    <Plus size={15} strokeWidth={1.8} /> {t.newDownload}
+                  </button>
+                  {settings?.downloadDirectory && (
+                    <span className="dc-location" title={settings.downloadDirectory}>{settings.downloadDirectory}</span>
+                  )}
                 </div>
               </div>
+
               <TaskList
-                tasks={activeTasks}
+                tasks={queueTasks}
+                t={t}
+                onPause={id => void pauseTask(id)}
+                onResume={id => void resumeTask(id)}
                 onCancel={id => void cancelTask(id)}
                 onOpen={path => void openTaskFile(path)}
                 onReveal={path => void revealTaskFile(path)}
-                onRetry={task => void retryTask(task)}
+                onRetry={item => void retryTask(item)}
+                onCopyLink={link => void copyTaskLink(link)}
+                emptyTitle={t.emptyTitle}
                 emptyText={t.emptyQueue}
+                emptyActionLabel={t.newDownload}
+                onEmptyAction={() => navigate('home')}
               />
             </>
           )}
@@ -839,47 +980,62 @@ export default function App() {
               <PageHeader title={t.historyTitle} subtitle={t.historySub} />
               <div className="history-toolbar">
                 <label className="history-search">
-                  <Search size={14} />
+                  <Search size={15} strokeWidth={1.8} />
                   <input
                     value={historyQuery}
                     onChange={e => setHistoryQuery(e.target.value)}
                     placeholder={t.filterPlaceholder}
-                    aria-label="Filter history"
+                    aria-label="Search history"
                   />
                   {historyQuery && (
-                    <button type="button" className="url-clear-btn" onClick={() => setHistoryQuery('')} aria-label="Clear filter">
-                      <X size={13} />
+                    <button type="button" className="url-clear-btn" onClick={() => setHistoryQuery('')} aria-label="Clear search">
+                      <X size={14} strokeWidth={1.8} />
                     </button>
                   )}
                 </label>
-                {tasks.some(tItem => tItem.status === 'failed') && (
+                <div className="history-filters">
+                  <select className="filter-select" value={platformFilter} onChange={e => setPlatformFilter(e.target.value as typeof platformFilter)} aria-label="Filter by platform">
+                    <option value="all">{t.allPlatforms}</option>
+                    <option value="YouTube">YouTube</option>
+                    <option value="Facebook">Facebook</option>
+                    <option value="TikTok">TikTok</option>
+                  </select>
+                  <select className="filter-select" value={formatFilter} onChange={e => setFormatFilter(e.target.value as typeof formatFilter)} aria-label="Filter by format">
+                    <option value="all">{t.allFormats}</option>
+                    <option value="video">MP4</option>
+                    <option value="audio">MP3</option>
+                  </select>
+                  <select className="filter-select" value={statusFilter} onChange={e => setStatusFilter(e.target.value as typeof statusFilter)} aria-label="Filter by status">
+                    <option value="all">{t.allStatuses}</option>
+                    <option value="completed">{t.statusCompleted}</option>
+                    <option value="failed">{t.statusFailed}</option>
+                    <option value="cancelled">{t.statusCancelled}</option>
+                  </select>
+                </div>
+                {tasks.some(item => item.status === 'failed') && (
                   <button className="secondary-button" onClick={() => void retryFailedTasks()}>
-                    <RotateCcw size={14} /> {t.retryFailed}
+                    <RotateCcw size={15} strokeWidth={1.8} /> {t.retryFailed}
                   </button>
                 )}
-                {tasks.some(tItem => ['completed', 'failed', 'cancelled'].includes(tItem.status)) && (
-                  confirmClear ? (
-                    <div className="clear-confirm-group">
-                      <button className="danger-button" onClick={() => void clearHistory()}>
-                        <Trash2 size={14} /> {t.confirmClear}
-                      </button>
-                      <button className="secondary-button" onClick={() => setConfirmClear(false)}>{t.cancel}</button>
-                    </div>
-                  ) : (
-                    <button className="secondary-button" onClick={() => setConfirmClear(true)}>
-                      <Trash2 size={14} /> {t.clearHistory}
-                    </button>
-                  )
+                {tasks.some(item => ['completed', 'failed', 'cancelled'].includes(item.status)) && (
+                  <button className="secondary-button" onClick={() => setConfirmClear(true)}>
+                    <Trash2 size={15} strokeWidth={1.8} /> {t.clearHistory}
+                  </button>
                 )}
               </div>
               <TaskList
                 tasks={historyTasks}
+                t={t}
+                onPause={id => void pauseTask(id)}
+                onResume={id => void resumeTask(id)}
                 onCancel={id => void cancelTask(id)}
                 onOpen={path => void openTaskFile(path)}
                 onReveal={path => void revealTaskFile(path)}
-                onRetry={task => void retryTask(task)}
+                onRetry={item => void retryTask(item)}
+                onCopyLink={link => void copyTaskLink(link)}
                 onRemove={id => void removeTask(id)}
-                emptyText={historyQuery ? t.noMatches : t.emptyHistory}
+                emptyTitle={t.emptyTitle}
+                emptyText={historyQuery || platformFilter !== 'all' || formatFilter !== 'all' || statusFilter !== 'all' ? t.noMatches : t.emptyHistory}
               />
             </>
           )}
@@ -890,27 +1046,27 @@ export default function App() {
               {settings && (
                 <div className="settings-card">
                   <div className="settings-section">
-                    <div className="settings-icon"><FolderOpen size={17} /></div>
+                    <div className="settings-icon"><FolderOpen size={18} strokeWidth={1.8} /></div>
                     <div className="settings-copy">
-                      <h3>Download folder</h3>
-                      <p>All saved videos and MP3 audio are stored here.</p>
+                      <h3>{t.downloadLocation}</h3>
+                      <p>{t.downloadLocationSub}</p>
                       <div className="folder-picker">
                         <span title={settings.downloadDirectory}>{settings.downloadDirectory}</span>
                         <button className="secondary-button" onClick={() => void chooseFolder()}>
-                          Browse <FolderOpen size={14} />
+                          {t.browse} <FolderOpen size={15} strokeWidth={1.8} />
                         </button>
                         <button className="secondary-button" onClick={() => void openDownloadsFolder()}>
-                          Open <ExternalLink size={14} />
+                          {t.openFolder} <ExternalLink size={15} strokeWidth={1.8} />
                         </button>
                       </div>
                     </div>
                   </div>
                   <div className="settings-divider" />
                   <div className="settings-section">
-                    <div className="settings-icon"><SlidersHorizontal size={17} /></div>
+                    <div className="settings-icon"><SlidersHorizontal size={18} strokeWidth={1.8} /></div>
                     <div className="settings-copy">
-                      <h3>Parallel downloads</h3>
-                      <p>How many items can download at the same time.</p>
+                      <h3>{t.concurrentDownloads}</h3>
+                      <p>{t.concurrentDownloadsSub}</p>
                       <div className="option-row">
                         {[1, 2, 3, 4].map(n => (
                           <button
@@ -926,35 +1082,38 @@ export default function App() {
                   </div>
                   <div className="settings-divider" />
                   <div className="settings-section">
-                    <div className="settings-icon"><Download size={17} /></div>
+                    <div className="settings-icon"><Download size={18} strokeWidth={1.8} /></div>
                     <div className="settings-copy">
-                      <h3>Default format</h3>
-                      <p>Default selection when checking a new link.</p>
+                      <h3>{t.defaultFormat}</h3>
+                      <p>{t.defaultFormatSub}</p>
                       <div className="segmented settings-segment">
                         <button className={settings.defaultKind === 'video' ? 'selected' : ''} onClick={() => setSettings({ ...settings, defaultKind: 'video' })}>
-                          <Video size={15} /> Video (MP4)
+                          <Video size={16} strokeWidth={1.8} /> Video (MP4)
                         </button>
                         <button className={settings.defaultKind === 'audio' ? 'selected' : ''} onClick={() => setSettings({ ...settings, defaultKind: 'audio' })}>
-                          <Music2 size={15} /> Audio (MP3)
+                          <Music2 size={16} strokeWidth={1.8} /> Audio (MP3)
                         </button>
                       </div>
                     </div>
                   </div>
                   <div className="settings-divider" />
                   <div className="settings-section">
-                    <div className="settings-icon">{theme === 'light' ? <Sun size={17} /> : <Moon size={17} />}</div>
+                    <div className="settings-icon">{theme === 'light' ? <Sun size={18} strokeWidth={1.8} /> : theme === 'dark' ? <Moon size={18} strokeWidth={1.8} /> : <Monitor size={18} strokeWidth={1.8} />}</div>
                     <div className="settings-copy">
                       <h3>{t.appearance}</h3>
                       <p>{t.appearanceSub}</p>
                       <div className="segmented settings-segment">
                         <button type="button" className={theme === 'light' ? 'selected' : ''} onClick={() => setTheme('light')}>
-                          <Sun size={15} /> Light
+                          <Sun size={15} strokeWidth={1.8} /> {t.light}
                         </button>
                         <button type="button" className={theme === 'dark' ? 'selected' : ''} onClick={() => setTheme('dark')}>
-                          <Moon size={15} /> Dark
+                          <Moon size={15} strokeWidth={1.8} /> {t.dark}
+                        </button>
+                        <button type="button" className={theme === 'system' ? 'selected' : ''} onClick={() => setTheme('system')}>
+                          <Monitor size={15} strokeWidth={1.8} /> {t.system}
                         </button>
                       </div>
-                      <h3 style={{ marginTop: 14 }}>{t.language}</h3>
+                      <h3 style={{ marginTop: 16 }}>{t.language}</h3>
                       <p>{t.languageSub}</p>
                       <div className="segmented settings-segment">
                         <button type="button" className={lang === 'en' ? 'selected' : ''} onClick={() => setLang('en')}>
@@ -964,29 +1123,55 @@ export default function App() {
                           ភាសាខ្មែរ
                         </button>
                       </div>
-                      <label className="auto-update-toggle" style={{ marginTop: 12, marginBottom: 0 }}>
-                        <input
-                          type="checkbox"
-                          checked={settings.minimizeToTray}
-                          onChange={e => setSettings({ ...settings, minimizeToTray: e.target.checked })}
-                        />
-                        <span>Keep running in System Tray when window is closed</span>
-                      </label>
                     </div>
                   </div>
                   <div className="settings-divider" />
                   <div className="settings-section">
-                    <div className="settings-icon"><Cpu size={17} /></div>
+                    <div className="settings-icon"><Bell size={18} strokeWidth={1.8} /></div>
                     <div className="settings-copy">
-                      <h3>Core engines (yt-dlp &amp; FFmpeg)</h3>
-                      <p>Checked against official GitHub and gyan.dev releases with SHA-256 verification. Updated files are saved locally in user data.</p>
+                      <h3>{t.appBehavior}</h3>
+                      <p>{t.appBehaviorSub}</p>
+                      <div style={{ display: 'grid', gap: 10 }}>
+                        <label className="auto-update-toggle" style={{ marginBottom: 0 }}>
+                          <input
+                            type="checkbox"
+                            checked={settings.minimizeToTray}
+                            onChange={e => setSettings({ ...settings, minimizeToTray: e.target.checked })}
+                          />
+                          <span>{t.trayToggle}</span>
+                        </label>
+                        <label className="auto-update-toggle" style={{ marginBottom: 0 }}>
+                          <input
+                            type="checkbox"
+                            checked={settings.notificationsEnabled}
+                            onChange={e => setSettings({ ...settings, notificationsEnabled: e.target.checked })}
+                          />
+                          <span>{t.notificationsToggle}</span>
+                        </label>
+                        <label className="auto-update-toggle" style={{ marginBottom: 0 }}>
+                          <input
+                            type="checkbox"
+                            checked={settings.launchAtStartup}
+                            onChange={e => setSettings({ ...settings, launchAtStartup: e.target.checked })}
+                          />
+                          <span>{t.startupToggle}</span>
+                        </label>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="settings-divider" />
+                  <div className="settings-section">
+                    <div className="settings-icon"><Cpu size={18} strokeWidth={1.8} /></div>
+                    <div className="settings-copy">
+                      <h3>{t.downloadEngines}</h3>
+                      <p>{t.downloadEnginesSub} {t.downloadEnginesNote}</p>
                       <label className="auto-update-toggle">
                         <input
                           type="checkbox"
                           checked={settings.autoUpdateTools}
                           onChange={e => setSettings({ ...settings, autoUpdateTools: e.target.checked })}
                         />
-                        <span>Automatically check &amp; install official updates on startup</span>
+                        <span>{t.autoUpdateEngines}</span>
                       </label>
                       {toolStatus && (
                         <div className="engine-grid">
@@ -998,7 +1183,7 @@ export default function App() {
                                 <div className="engine-card-head">
                                   <strong>{tool.name}</strong>
                                   <span className={`engine-badge ${tool.status}`}>
-                                    {toolStateLabel(tool.status, tool.progress)}
+                                    {toolStateLabel(tool.status, tool.progress, t)}
                                   </span>
                                 </div>
                                 <div className="engine-meta">
@@ -1019,10 +1204,10 @@ export default function App() {
                                   <button
                                     type="button"
                                     className="secondary-button engine-update-btn"
-                                    disabled={busy || activeTasks.length > 0}
+                                    disabled={busy || runningTasks.length > 0}
                                     onClick={() => void installToolUpdates(id)}
                                   >
-                                    {tool.status === 'updating' ? <LoaderCircle className="spin" size={13} /> : <Download size={13} />}
+                                    {tool.status === 'updating' ? <LoaderCircle className="spin" size={14} strokeWidth={1.8} /> : <Download size={14} strokeWidth={1.8} />}
                                     <span>{tool.source === 'missing' ? `Install ${tool.name}` : `Update to ${tool.latestVersion ?? 'latest'}`}</span>
                                   </button>
                                 )}
@@ -1038,17 +1223,17 @@ export default function App() {
                           disabled={Boolean(toolStatus?.checking || toolStatus?.updating)}
                           onClick={() => void checkForToolUpdates()}
                         >
-                          <RefreshCw className={toolStatus?.checking ? 'spin' : ''} size={14} />
-                          <span>{toolStatus?.checking ? 'Checking official web…' : 'Check for updates'}</span>
+                          <RefreshCw className={toolStatus?.checking ? 'spin' : ''} size={15} strokeWidth={1.8} />
+                          <span>{toolStatus?.checking ? t.checkingOfficial : t.checkForUpdates}</span>
                         </button>
                         {toolUpdateCount > 0 && (
                           <button
                             type="button"
                             className="primary-button"
-                            disabled={Boolean(toolStatus?.checking || toolStatus?.updating || activeTasks.length > 0)}
+                            disabled={Boolean(toolStatus?.checking || toolStatus?.updating || runningTasks.length > 0)}
                             onClick={() => void installToolUpdates()}
                           >
-                            {toolStatus?.updating ? <LoaderCircle className="spin" size={14} /> : <Download size={14} />}
+                            {toolStatus?.updating ? <LoaderCircle className="spin" size={15} strokeWidth={1.8} /> : <Download size={15} strokeWidth={1.8} />}
                             <span>{toolStatus?.updating ? 'Updating…' : `Update ${toolUpdateCount === 2 ? 'all' : 'available'}`}</span>
                           </button>
                         )}
@@ -1057,18 +1242,18 @@ export default function App() {
                   </div>
                   <div className="settings-divider" />
                   <div className="settings-section">
-                    <div className="settings-icon"><Download size={17} /></div>
+                    <div className="settings-icon"><Download size={18} strokeWidth={1.8} /></div>
                     <div className="settings-copy">
-                      <h3>Downloader FSR application</h3>
+                      <h3>{t.appUpdates}</h3>
                       <p>
-                        Installed version <strong>v{appUpdate?.currentVersion ?? '1.0.0'}</strong>. Checks GitHub Releases (<code>nhemchan98/Downloader-FSR</code>) and downloads updates automatically.
+                        Installed version <strong>v{appUpdate?.currentVersion ?? '1.0.1'}</strong>. Checks GitHub Releases (<code>nhemchan98/Downloader-FSR</code>) and downloads updates automatically.
                       </p>
                       {appUpdate && (
                         <div className="engine-card" style={{ marginBottom: 12 }}>
                           <div className="engine-card-head">
                             <strong>App updater</strong>
                             <span className={`engine-badge ${appUpdate.status === 'downloaded' || appUpdate.status === 'up-to-date' ? 'up-to-date' : appUpdate.status === 'error' ? 'error' : appUpdate.status === 'checking' || appUpdate.status === 'downloading' ? 'updating' : ''}`}>
-                              {appStateLabel(appUpdate.status, appUpdate.progress)}
+                              {appStateLabel(appUpdate.status, appUpdate.progress, t)}
                             </span>
                           </div>
                           <div className="engine-meta">
@@ -1093,18 +1278,18 @@ export default function App() {
                           disabled={appUpdate?.status === 'checking' || appUpdate?.status === 'downloading'}
                           onClick={() => void checkForAppUpdates()}
                         >
-                          <RefreshCw className={appUpdate?.status === 'checking' ? 'spin' : ''} size={14} />
-                          <span>{appUpdate?.status === 'checking' ? 'Checking GitHub…' : 'Check for app updates'}</span>
+                          <RefreshCw className={appUpdate?.status === 'checking' ? 'spin' : ''} size={15} strokeWidth={1.8} />
+                          <span>{appUpdate?.status === 'checking' ? t.checkingGithub : t.checkAppUpdates}</span>
                         </button>
                         {appUpdate?.status === 'downloaded' && (
                           <button
                             type="button"
                             className="primary-button"
-                            disabled={activeTasks.length > 0}
+                            disabled={runningTasks.length > 0}
                             onClick={() => void restartToUpdateApp()}
                           >
-                            <Download size={14} />
-                            <span>Restart &amp; Update (v{appUpdate.availableVersion})</span>
+                            <Download size={15} strokeWidth={1.8} />
+                            <span>{t.restartAndUpdate} (v{appUpdate.availableVersion})</span>
                           </button>
                         )}
                       </div>
@@ -1112,11 +1297,11 @@ export default function App() {
                   </div>
                   <div className="settings-footer">
                     <div className="settings-note">
-                      <ShieldCheck size={15} /> Stored locally on this device
+                      <ShieldCheck size={16} strokeWidth={1.8} /> {t.storedLocally}
                     </div>
                     <button className="primary-button" onClick={() => void saveSettings()} disabled={saving}>
-                      {saving ? <LoaderCircle className="spin" size={15} /> : <Check size={15} />}
-                      <span>{saving ? 'Saving…' : 'Save changes'}</span>
+                      {saving ? <LoaderCircle className="spin" size={16} strokeWidth={1.8} /> : <Check size={16} strokeWidth={1.8} />}
+                      <span>{saving ? t.saving : t.saveChanges}</span>
                     </button>
                   </div>
                 </div>
@@ -1137,16 +1322,16 @@ export default function App() {
                   <span>Quick guide</span>
                 </div>
               </div>
-              <button className="icon-button small" onClick={() => setShowHelpModal(false)} aria-label="Close help"><X size={15} /></button>
+              <button className="icon-button small" onClick={() => setShowHelpModal(false)} aria-label="Close help"><X size={16} strokeWidth={1.8} /></button>
             </div>
             <ul className="help-list">
-              <li><strong>Supported links:</strong> HTTPS links from YouTube, Facebook, and TikTok.</li>
-              <li><strong>Fast workflow:</strong> Click <em>Paste</em> (or press <code>Enter</code>) to check a link, choose Video or MP3, then click <em>Download</em>.</li>
-              <li><strong>Requirements:</strong> Uses local <code>yt-dlp</code> and <code>FFmpeg</code> (no account login required).</li>
+              <li><strong>Supported links:</strong> HTTPS links from YouTube, Facebook, and TikTok (including playlists).</li>
+              <li><strong>Fast workflow:</strong> Click <em>Paste</em> (or press <code>Enter</code>) to analyze a link, choose Video or MP3, then click <em>Download</em>.</li>
+              <li><strong>Engines:</strong> Powered locally by <code>yt-dlp</code> and <code>FFmpeg</code> with SHA-256 verified updates.</li>
             </ul>
             <div className="modal-footer">
               <button className="secondary-button" onClick={() => void openDownloadsFolder()}>
-                <FolderOpen size={14} /> Open downloads folder
+                <FolderOpen size={15} strokeWidth={1.8} /> {t.openFolder}
               </button>
               <button className="primary-button" onClick={() => setShowHelpModal(false)}>Got it</button>
             </div>
@@ -1154,12 +1339,34 @@ export default function App() {
         </div>
       )}
 
+      <ConfirmDialog
+        open={confirmClear}
+        title={t.clearHistoryTitle}
+        body={t.clearHistoryBody}
+        confirmLabel={t.clearHistory}
+        cancelLabel={t.cancel}
+        icon={<Trash2 size={18} strokeWidth={1.8} />}
+        onConfirm={() => void clearHistory()}
+        onCancel={() => setConfirmClear(false)}
+      />
+
+      <ConfirmDialog
+        open={confirmCancelAll}
+        title={t.cancelAllTitle}
+        body={t.cancelAllBody}
+        confirmLabel={t.cancelAll}
+        cancelLabel={t.cancel}
+        icon={<X size={18} strokeWidth={1.8} />}
+        onConfirm={() => void cancelAllTasks()}
+        onCancel={() => setConfirmCancelAll(false)}
+      />
+
       {showUpdateModal && toolStatus && (
         <div className="modal-backdrop" onClick={() => { if (!toolStatus.updating) setShowUpdateModal(false) }}>
           <div className="help-modal update-modal" onClick={e => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Engine updates available">
             <div className="modal-header">
               <div className="modal-title">
-                <div className="update-modal-icon"><Download size={18} /></div>
+                <div className="update-modal-icon"><Download size={18} strokeWidth={1.8} /></div>
                 <div>
                   <strong>Updates available</strong>
                   <span>New official engine release found</span>
@@ -1167,7 +1374,7 @@ export default function App() {
               </div>
               {!toolStatus.updating && (
                 <button className="icon-button small" onClick={() => setShowUpdateModal(false)} aria-label="Close update prompt">
-                  <X size={15} />
+                  <X size={16} strokeWidth={1.8} />
                 </button>
               )}
             </div>
@@ -1195,16 +1402,16 @@ export default function App() {
                       )}
                       {tool.error && <div className="engine-error">{tool.error}</div>}
                     </div>
-                    <span className={`engine-badge ${tool.status}`}>{toolStateLabel(tool.status, tool.progress)}</span>
+                    <span className={`engine-badge ${tool.status}`}>{toolStateLabel(tool.status, tool.progress, t)}</span>
                   </div>
                 ))}
             </div>
 
             <p className="update-modal-note">
-              <ShieldCheck size={14} />
+              <ShieldCheck size={15} strokeWidth={1.8} />
               <span>Downloaded from official GitHub / gyan.dev releases and verified with SHA-256.</span>
             </p>
-            {activeTasks.length > 0 && (
+            {runningTasks.length > 0 && (
               <div className="engine-error">Finish or cancel active downloads before updating.</div>
             )}
 
@@ -1220,14 +1427,14 @@ export default function App() {
               <button
                 type="button"
                 className="primary-button"
-                disabled={toolStatus.updating || activeTasks.length > 0}
+                disabled={toolStatus.updating || runningTasks.length > 0}
                 onClick={() => {
                   void installToolUpdates().then(ok => {
                     if (ok) setShowUpdateModal(false)
                   })
                 }}
               >
-                {toolStatus.updating ? <LoaderCircle className="spin" size={14} /> : <Download size={14} />}
+                {toolStatus.updating ? <LoaderCircle className="spin" size={15} strokeWidth={1.8} /> : <Download size={15} strokeWidth={1.8} />}
                 <span>{toolStatus.updating ? 'Updating…' : 'Update now'}</span>
               </button>
             </div>
@@ -1236,10 +1443,6 @@ export default function App() {
       )}
     </div>
   )
-}
-
-function pageTitle(page: Page) {
-  return ({ home: 'Home', downloads: 'Queue', history: 'History', settings: 'Settings' })[page]
 }
 
 function extractBatchLinks(raw: string): string[] {
@@ -1276,12 +1479,12 @@ function sourceLabel(source: ToolSource) {
   return ({ userData: 'Updated locally', bundled: 'Bundled', path: 'System PATH', missing: 'Missing' })[source]
 }
 
-function toolStateLabel(status: ToolUpdateSnapshot['tools']['yt-dlp']['status'], progress = 0) {
+function toolStateLabel(status: ToolUpdateSnapshot['tools']['yt-dlp']['status'], progress = 0, t?: typeof translations['en']) {
   if (status === 'updating') return progress > 0 ? `Updating ${Math.round(progress)}%` : 'Updating…'
   return ({
     idle: 'Ready',
     checking: 'Checking…',
-    'up-to-date': 'Up to date',
+    'up-to-date': t?.upToDate ?? 'Up to Date',
     'update-available': 'Update available',
     updating: 'Updating…',
     updated: 'Updated',
@@ -1289,7 +1492,7 @@ function toolStateLabel(status: ToolUpdateSnapshot['tools']['yt-dlp']['status'],
   })[status]
 }
 
-function appStateLabel(status: AppUpdateInfo['status'], progress: number) {
+function appStateLabel(status: AppUpdateInfo['status'], progress: number, t?: typeof translations['en']) {
   if (status === 'downloading') return `Downloading ${Math.round(progress)}%`
   return ({
     idle: 'Ready',
@@ -1297,7 +1500,7 @@ function appStateLabel(status: AppUpdateInfo['status'], progress: number) {
     available: 'Update available',
     downloading: 'Downloading…',
     downloaded: 'Ready to install',
-    'up-to-date': 'Up to date',
+    'up-to-date': t?.upToDate ?? 'Up to Date',
     error: 'Failed',
     'dev-mode': 'Dev mode'
   })[status]
@@ -1305,7 +1508,7 @@ function appStateLabel(status: AppUpdateInfo['status'], progress: number) {
 
 function NavButton({ icon, label, active, count, onClick }: { icon: React.ReactNode; label: string; active: boolean; count?: number; onClick: () => void }) {
   return (
-    <button className={`nav-button ${active ? 'active' : ''}`} onClick={onClick}>
+    <button className={`nav-button ${active ? 'active' : ''}`} onClick={onClick} title={label}>
       {icon}
       <span>{label}</span>
       {count ? <b>{count}</b> : null}
@@ -1313,8 +1516,13 @@ function NavButton({ icon, label, active, count, onClick }: { icon: React.ReactN
   )
 }
 
-function PlatformPill({ name, color }: { name: string; color: string }) {
-  return <span className={`platform-pill ${color}`}><i />{name}</span>
+function PlatformPill({ name, color, onClick }: { name: string; color: string; onClick: () => void }) {
+  return (
+    <button type="button" className={`platform-pill ${color}`} onClick={onClick}>
+      <i />
+      {name}
+    </button>
+  )
 }
 
 function StatCard({ icon, label, value, onClick }: { icon: React.ReactNode; label: string; value: string; onClick: () => void }) {
@@ -1334,113 +1542,6 @@ function PageHeader({ title, subtitle }: { title: string; subtitle: string }) {
     <div className="simple-page-heading">
       <h1>{title}</h1>
       <p>{subtitle}</p>
-    </div>
-  )
-}
-
-function TaskList({
-  tasks,
-  onCancel,
-  onOpen,
-  onReveal,
-  onRetry,
-  onRemove,
-  emptyText
-}: {
-  tasks: DownloadTask[]
-  onCancel: (id: string) => void
-  onOpen: (path: string) => void
-  onReveal: (path: string) => void
-  onRetry: (task: DownloadTask) => void
-  onRemove?: (id: string) => void
-  emptyText: string
-}) {
-  if (!tasks.length) {
-    return (
-      <div className="empty-state">
-        <div className="empty-icon"><Download size={20} /></div>
-        <strong>No downloads here yet</strong>
-        <p>{emptyText}</p>
-      </div>
-    )
-  }
-
-  return (
-    <div className="task-list">
-      {tasks.map(task => {
-        const downloaded = formatBytes(task.downloadedBytes)
-        const total = formatBytes(task.totalBytes)
-        const isActive = ['queued', 'analyzing', 'downloading'].includes(task.status)
-        const canRetry = task.status === 'failed' || task.status === 'cancelled'
-        return (
-          <div className="task-row" key={task.id}>
-            <div className={`task-file-icon ${task.kind}`}>
-              {task.kind === 'audio' ? <FileAudio size={18} /> : <FileVideo size={18} />}
-            </div>
-            <div className="task-main">
-              <div className="task-title-line">
-                <strong title={task.title}>{task.title}</strong>
-                <span className={`status-pill ${task.status}`}>
-                  {task.status === 'downloading' && <span className="mini-pulse" />}
-                  {statusLabel[task.status]}
-                </span>
-              </div>
-              <div className="task-meta">
-                <span>{task.platform}</span>
-                <i />
-                <span>{task.kind === 'audio' ? 'MP3' : 'MP4'}</span>
-                {task.status === 'downloading' && (
-                  <>
-                    {downloaded && <><i /><span>{total ? `${downloaded} / ${total}` : downloaded}</span></>}
-                    {task.speed && <><i /><span>{task.speed}</span></>}
-                    {task.eta && <><i /><span>ETA {task.eta}</span></>}
-                  </>
-                )}
-                {task.filePath && <><i /><span>{task.filePath.split(/[\\/]/).pop()}</span></>}
-              </div>
-              {isActive && (
-                <div className="progress-track">
-                  <div
-                    className={`progress-fill ${task.status === 'analyzing' ? 'indeterminate' : ''}`}
-                    style={{ width: task.status === 'analyzing' ? '35%' : `${task.progress}%` }}
-                  />
-                </div>
-              )}
-              {task.error && <div className="task-error">{task.error}</div>}
-            </div>
-            <div className="task-percent">
-              {task.status === 'completed' ? <Check size={16} /> : `${Math.round(task.progress)}%`}
-            </div>
-            <div className="task-actions">
-              {task.status === 'completed' && task.filePath && (
-                <button className="icon-button small" title="Play / open file" onClick={() => onOpen(task.filePath!)}>
-                  <Play size={14} />
-                </button>
-              )}
-              {task.filePath && (
-                <button className="icon-button small" title="Show in folder" onClick={() => onReveal(task.filePath!)}>
-                  <FolderOpen size={15} />
-                </button>
-              )}
-              {canRetry && (
-                <button className="icon-button small" title="Retry download" onClick={() => onRetry(task)}>
-                  <RotateCcw size={15} />
-                </button>
-              )}
-              {!isActive && onRemove && (
-                <button className="icon-button small danger-hover" title="Remove from history" onClick={() => onRemove(task.id)}>
-                  <Trash2 size={14} />
-                </button>
-              )}
-              {isActive && (
-                <button className="icon-button small danger-hover" title="Cancel download" onClick={() => onCancel(task.id)}>
-                  <X size={15} />
-                </button>
-              )}
-            </div>
-          </div>
-        )
-      })}
     </div>
   )
 }

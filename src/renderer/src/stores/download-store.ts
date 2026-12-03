@@ -7,6 +7,7 @@ interface DownloadStore {
   upsert: (task: DownloadTask) => void
   remove: (taskId: string) => void
   clearHistory: () => void
+  clearCompleted: () => void
 }
 
 export const useDownloadStore = create<DownloadStore>(set => ({
@@ -19,6 +20,10 @@ export const useDownloadStore = create<DownloadStore>(set => ({
   remove: taskId => set(state => ({ tasks: state.tasks.filter(x => x.id !== taskId) })),
   clearHistory: () =>
     set(state => ({
-      tasks: state.tasks.filter(x => ['queued', 'analyzing', 'downloading'].includes(x.status))
+      tasks: state.tasks.filter(x => ['queued', 'analyzing', 'downloading', 'paused'].includes(x.status))
+    })),
+  clearCompleted: () =>
+    set(state => ({
+      tasks: state.tasks.filter(x => x.status !== 'completed')
     }))
 }))

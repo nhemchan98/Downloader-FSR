@@ -12,6 +12,7 @@ const RENDERER_HTML_PATH = join(__dirname, '../renderer/index.html')
 let mainWindow: BrowserWindow | null = null
 let tray: Tray | null = null
 let isQuitting = false
+let trayNotified = false
 let service: DownloaderService
 let updater: ToolUpdateService
 let appUpdater: AppUpdateService
@@ -50,6 +51,14 @@ function createWindow() {
     if (!isQuitting && service?.getSettings().minimizeToTray) {
       event.preventDefault()
       mainWindow?.hide()
+      if (!trayNotified && Notification.isSupported()) {
+        trayNotified = true
+        new Notification({
+          title: 'Downloader FSR',
+          body: 'Downloader FSR is still running in the system tray.',
+          icon: resolveAppIcon()
+        }).show()
+      }
     }
   })
   mainWindow.on('closed', () => { mainWindow = null })
@@ -77,7 +86,9 @@ const settingsSchema = z.object({
   maxConcurrent: z.number().int().min(1).max(4),
   defaultKind: z.enum(['video', 'audio']),
   autoUpdateTools: z.boolean().default(true),
-  minimizeToTray: z.boolean().default(false)
+  minimizeToTray: z.boolean().default(false),
+  notificationsEnabled: z.boolean().default(true),
+  launchAtStartup: z.boolean().default(false)
 })
 
 function registerIpc() {
@@ -90,11 +101,23 @@ function registerIpc() {
   ipcMain.handle('download:enqueue-batch', (event, input) => { guard(event); return service.enqueueBatch(enqueueBatchSchema.parse(input)) })
   ipcMain.handle('download:cancel', (event, id) => { guard(event); service.cancel(z.string().uuid().parse(id)) })
   ipcMain.handle('download:cancel-all', event => { guard(event); service.cancelAll() })
+  ipcMain.handle('download:pause', (event, id) => { guard(event); service.pause(z.string().uuid().parse(id)) })
+  ipcMain.handle('download:resume', (event, id) => { guard(event); service.resume(z.string().uuid().parse(id)) })
+  ipcMain.handle('download:pause-all', event => { guard(event); service.pauseAll() })
+  ipcMain.handle('download:resume-all', event => { guard(event); service.resumeAll() })
+  ipcMain.handle('download:clear-completed', event => { guard(event); service.clearCompleted() })
   ipcMain.handle('download:remove', (event, id) => { guard(event); service.removeTask(z.string().uuid().parse(id)) })
   ipcMain.handle('download:clear-history', event => { guard(event); service.clearHistory() })
   ipcMain.handle('download:tasks', event => { guard(event); return service.getTasks() })
   ipcMain.handle('settings:get', event => { guard(event); return service.getSettings() })
-  ipcMain.handle('settings:save', (event, input) => { guard(event); return service.saveSettings(settingsSchema.parse(input)) })
+  ipcMain.handle('settings:save', (event, input) => {
+    guard(event)
+    const saved = service.saveSettings(settingsSchema.parse(input))
+    if (app.isPackaged) {
+      try { app.setLoginItemSettings({ openAtLogin: saved.launchAtStartup }) } catch {}
+    }
+    return saved
+  })
   ipcMain.handle('dialog:choose-directory', async event => {
     guard(event)
     if (!mainWindow || mainWindow.isDestroyed()) return null
@@ -151,7 +174,7 @@ if (!gotInstanceLock) {
     service = new DownloaderService(
       () => mainWindow,
       task => {
-        if (!Notification.isSupported()) return
+        if (!Notification.isSupported() || !service.getSettings().notificationsEnabled) return
         if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && mainWindow.isFocused()) return
         const note = new Notification({
           title: 'Download complete',
