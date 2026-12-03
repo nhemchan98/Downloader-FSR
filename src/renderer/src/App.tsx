@@ -1,9 +1,9 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
-  Bell, Check, ChevronDown, CircleHelp, ClipboardPaste, Cpu, Download, ExternalLink,
-  FileAudio, FileVideo, FolderOpen, Gauge, History, Home, Link2, ListPlus, LoaderCircle, MessageCircle, Monitor, Moon, Music2,
-  PanelLeftClose, PanelLeftOpen, Pause, Play, Plus, RefreshCw, RotateCcw, Search, Send, Settings2, ShieldCheck,
-  SlidersHorizontal, Sun, Trash2, Video, X
+  ArrowLeft, Bell, Check, ChevronDown, CircleHelp, ClipboardPaste, Cpu, Download, ExternalLink,
+  FileAudio, FileVideo, FolderOpen, Heart, History, Link2, ListVideo, LoaderCircle, MessageCircle, Monitor, Moon, Music2,
+  Pause, Play, Plus, RefreshCw, RotateCcw, Search, Send, Settings2, ShieldCheck,
+  SlidersHorizontal, Square, Sun, Trash2, Video, X
 } from 'lucide-react'
 import type { AppSettings, AppUpdateInfo, DownloadTask, MediaFormat, MediaInfo, MediaKind, SupportLinkTarget, ToolId, ToolSource, ToolUpdateSnapshot } from '../../shared/contracts'
 import { ConfirmDialog } from './components/ConfirmDialog'
@@ -36,25 +36,23 @@ const formatBytes = (bytes?: number) => {
 
 export default function App() {
   const [page, setPage] = useState<Page>('home')
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [url, setUrl] = useState('')
   const [analyzedUrl, setAnalyzedUrl] = useState('')
   const [kind, setKind] = useState<MediaKind>('video')
   const [media, setMedia] = useState<MediaInfo | null>(null)
   const [selectedFormat, setSelectedFormat] = useState('best')
   const [includeSubtitles, setIncludeSubtitles] = useState(false)
-  const [batchMode, setBatchMode] = useState(false)
   const [batchText, setBatchText] = useState('')
   const [selectedPlaylistUrls, setSelectedPlaylistUrls] = useState<string[]>([])
   const [analyzing, setAnalyzing] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [showHelpModal, setShowHelpModal] = useState(false)
+  const [showSupportModal, setShowSupportModal] = useState(false)
   const [showUpdateModal, setShowUpdateModal] = useState(false)
   const [confirmClear, setConfirmClear] = useState(false)
   const [confirmCancelAll, setConfirmCancelAll] = useState(false)
   const [settings, setSettings] = useState<AppSettings | null>(null)
-  const [savedCapacity, setSavedCapacity] = useState(2)
   const [saving, setSaving] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [historyQuery, setHistoryQuery] = useState('')
@@ -66,9 +64,9 @@ export default function App() {
   const [theme, setTheme] = useState<ThemeMode>(() => {
     try {
       const saved = localStorage.getItem('fsr:theme')
-      return saved === 'dark' || saved === 'system' ? saved : 'light'
+      return saved === 'light' || saved === 'dark' || saved === 'system' ? saved : 'dark'
     } catch {
-      return 'light'
+      return 'dark'
     }
   })
   const [lang, setLang] = useState<Lang>(() => {
@@ -96,7 +94,6 @@ export default function App() {
     window.fsr.getTasks().then(setTasks).catch(e => setError(e instanceof Error ? e.message : 'Could not load tasks.'))
     window.fsr.getSettings().then(value => {
       setSettings(value)
-      setSavedCapacity(value.maxConcurrent)
       setKind(value.defaultKind)
     }).catch(e => setError(e instanceof Error ? e.message : 'Could not load settings.'))
     window.fsr.getToolStatus().then(setToolStatus).catch(() => {})
@@ -143,17 +140,18 @@ export default function App() {
   }, [lang])
 
   useEffect(() => {
-    if (!showHelpModal && !showUpdateModal && !confirmClear && !confirmCancelAll) return
+    if (!showHelpModal && !showSupportModal && !showUpdateModal && !confirmClear && !confirmCancelAll) return
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
       if (showHelpModal) setShowHelpModal(false)
+      if (showSupportModal) setShowSupportModal(false)
       if (confirmClear) setConfirmClear(false)
       if (confirmCancelAll) setConfirmCancelAll(false)
       if (showUpdateModal && !toolStatus?.updating) setShowUpdateModal(false)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [showHelpModal, showUpdateModal, confirmClear, confirmCancelAll, toolStatus?.updating])
+  }, [showHelpModal, showSupportModal, showUpdateModal, confirmClear, confirmCancelAll, toolStatus?.updating])
 
   const queueTasks = useMemo(() => tasks.filter(x => ['queued', 'analyzing', 'downloading', 'paused'].includes(x.status)), [tasks])
   const runningTasks = useMemo(() => tasks.filter(x => ['queued', 'analyzing', 'downloading'].includes(x.status)), [tasks])
@@ -192,8 +190,6 @@ export default function App() {
     })
   }, [tasks, historyQuery, platformFilter, formatFilter, statusFilter])
 
-  const recentTasks = tasks.slice(0, 4)
-
   const videoQualities = useMemo(() => {
     if (!media) return []
     const grouped = new Map<string, { format: MediaFormat; height: number }>()
@@ -226,13 +222,11 @@ export default function App() {
       if (!text) { setError('Your clipboard is empty.'); return }
       const lines = extractBatchLinks(text)
       if (lines.length > 1) {
-        setBatchMode(true)
         setBatchText(lines.join('\n'))
         setMedia(null)
         setAnalyzedUrl('')
         return
       }
-      setBatchMode(false)
       setUrl(text)
       void analyze(text)
     } catch {
@@ -324,7 +318,6 @@ export default function App() {
       )
       setNotice(`Added ${links.length} link${links.length > 1 ? 's' : ''} to your download queue.`)
       setBatchText('')
-      setBatchMode(false)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not queue batch links.')
     } finally {
@@ -348,7 +341,6 @@ export default function App() {
     try {
       const next = await window.fsr.saveSettings(settings)
       setSettings(next)
-      setSavedCapacity(next.maxConcurrent)
       setNotice('Settings saved.')
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not save settings.')
@@ -560,211 +552,165 @@ export default function App() {
   }
 
   return (
-    <div className="app-shell">
-      <aside className={`sidebar ${sidebarCollapsed ? 'collapsed' : ''}`}>
-        <div className="brand">
-          {!sidebarCollapsed && (
-            <>
-              <div className="brand-mark"><img src={appLogo} alt="Downloader FSR" /></div>
-              <div className="brand-text">
-                <div className="brand-name">Downloader <span>FSR</span></div>
-                <div className="brand-sub">{t.mediaSaver}</div>
-              </div>
-            </>
-          )}
+    <div className="rosi-shell">
+      <header className="rosi-topbar">
+        <div className="rosi-topbar-left">
           <button
             type="button"
-            className="icon-button small sidebar-collapse-btn"
-            onClick={() => setSidebarCollapsed(c => !c)}
-            title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            className={`rosi-icon-btn ${page === 'settings' ? 'active' : ''}`}
+            onClick={() => navigate(page === 'settings' ? 'home' : 'settings')}
+            title={t.settings}
+            aria-label={t.settings}
           >
-            {sidebarCollapsed ? <PanelLeftOpen size={16} strokeWidth={1.8} /> : <PanelLeftClose size={16} strokeWidth={1.8} />}
+            <Settings2 size={17} strokeWidth={1.8} />
+            {toolUpdateCount > 0 && <span className="rosi-badge-dot">{toolUpdateCount}</span>}
+          </button>
+          <button
+            type="button"
+            className={`rosi-icon-btn ${page === 'downloads' ? 'active' : ''}`}
+            onClick={() => navigate(page === 'downloads' ? 'home' : 'downloads')}
+            title={t.queue}
+            aria-label={t.queue}
+          >
+            <Download size={17} strokeWidth={1.8} />
+            {queueTasks.length > 0 && <span className="rosi-badge-dot">{queueTasks.length}</span>}
+          </button>
+          <button
+            type="button"
+            className={`rosi-icon-btn ${page === 'history' ? 'active' : ''}`}
+            onClick={() => navigate(page === 'history' ? 'home' : 'history')}
+            title={t.history}
+            aria-label={t.history}
+          >
+            <History size={17} strokeWidth={1.8} />
+          </button>
+          <button
+            type="button"
+            className="rosi-icon-btn"
+            onClick={() => void openDownloadsFolder()}
+            title={t.openDownloads}
+            aria-label={t.openDownloads}
+          >
+            <FolderOpen size={17} strokeWidth={1.8} />
           </button>
         </div>
 
-        <nav className="nav-list">
-          <NavButton icon={<Home size={18} strokeWidth={1.8} />} label={t.home} active={page === 'home'} onClick={() => navigate('home')} />
-          <NavButton icon={<Download size={18} strokeWidth={1.8} />} label={t.queue} count={queueTasks.length} active={page === 'downloads'} onClick={() => navigate('downloads')} />
-          <NavButton icon={<History size={18} strokeWidth={1.8} />} label={t.history} active={page === 'history'} onClick={() => navigate('history')} />
-          <NavButton icon={<Settings2 size={18} strokeWidth={1.8} />} label={t.settings} count={toolUpdateCount} active={page === 'settings'} onClick={() => navigate('settings')} />
-        </nav>
-
-        <div className="sidebar-spacer" />
-
-        <button className="sidebar-folder-btn" onClick={() => void openDownloadsFolder()} title={t.openDownloads}>
-          <FolderOpen size={17} strokeWidth={1.8} />
-          <span>{t.openDownloads}</span>
+        <button type="button" className="rosi-brand" onClick={() => navigate('home')} title={t.home}>
+          <img src={appLogo} alt="Downloader FSR" />
+          <div>Downloader <span>FSR</span></div>
         </button>
-      </aside>
 
-      <main className="main-area">
-        <header className="topbar">
-          <div className="breadcrumb">
-            <span className="crumb-root">Downloader FSR</span>
-            <span className="crumb-sep">/</span>
-            <strong>{({ home: t.home, downloads: t.queue, history: t.history, settings: t.settings })[page]}</strong>
-          </div>
-          <div className="top-actions">
-            {appUpdate?.status === 'downloading' && (
-              <button className="topbar-pill-btn update" onClick={() => navigate('settings')} title="Downloading application update">
-                <LoaderCircle className="spin" size={14} strokeWidth={1.8} />
-                <span>Updating app {Math.round(appUpdate.progress)}%</span>
-              </button>
-            )}
-            {appUpdate?.status === 'downloaded' && (
-              <button
-                className="topbar-pill-btn update"
-                disabled={runningTasks.length > 0}
-                onClick={() => void restartToUpdateApp()}
-                title={runningTasks.length > 0 ? 'Finish active downloads before restarting' : 'Restart and install new app version'}
-              >
-                <Download size={14} strokeWidth={1.8} />
-                <span>{t.restartAndUpdate} (v{appUpdate.availableVersion})</span>
-              </button>
-            )}
+        <div className="rosi-topbar-right">
+          {appUpdate?.status === 'downloading' && (
+            <button className="topbar-pill-btn update" onClick={() => navigate('settings')} title="Downloading application update">
+              <LoaderCircle className="spin" size={14} strokeWidth={1.8} />
+              <span>{Math.round(appUpdate.progress)}%</span>
+            </button>
+          )}
+          {appUpdate?.status === 'downloaded' && (
+            <button
+              className="topbar-pill-btn update"
+              disabled={runningTasks.length > 0}
+              onClick={() => void restartToUpdateApp()}
+              title={runningTasks.length > 0 ? 'Finish active downloads before restarting' : 'Restart and install new app version'}
+            >
+              <Download size={14} strokeWidth={1.8} />
+              <span>v{appUpdate.availableVersion}</span>
+            </button>
+          )}
+          {(toolStatus?.checking || toolStatus?.updating || toolUpdateCount > 0) && (
             <button
               className={`topbar-pill-btn ${toolUpdateCount > 0 ? 'update' : ''}`}
-              onClick={() => {
-                if (toolUpdateCount > 0 || toolStatus?.updating) setShowUpdateModal(true)
-                else navigate('settings')
-              }}
+              onClick={() => setShowUpdateModal(true)}
               title="Download engine status & updates"
             >
               {toolStatus?.checking || toolStatus?.updating ? (
                 <LoaderCircle className="spin" size={14} strokeWidth={1.8} />
               ) : (
-                <span className={`topbar-dot ${toolUpdateCount > 0 ? 'update' : 'ready'}`} />
+                <span className="topbar-dot update" />
               )}
               <span>
                 {toolStatus?.updating
                   ? updatingTool && updatingTool.progress > 0
-                    ? `Updating ${updatingTool.name} ${Math.round(updatingTool.progress)}%`
-                    : `Updating ${updatingTool?.name ?? 'engines'}…`
+                    ? `${Math.round(updatingTool.progress)}%`
+                    : 'Updating…'
                   : toolStatus?.checking
                     ? t.checkingUpdates
-                    : toolUpdateCount > 0
-                      ? `${toolUpdateCount} update${toolUpdateCount > 1 ? 's' : ''} available`
-                      : t.enginesReady}
+                    : `${toolUpdateCount} update${toolUpdateCount > 1 ? 's' : ''}`}
               </span>
             </button>
-            <button
-              className="icon-button"
-              title={`Theme: ${theme}`}
-              onClick={cycleTheme}
-              aria-label="Cycle theme"
-            >
-              {theme === 'light' ? <Sun size={17} strokeWidth={1.8} /> : theme === 'dark' ? <Moon size={17} strokeWidth={1.8} /> : <Monitor size={17} strokeWidth={1.8} />}
-            </button>
-            <button className="icon-button" title="Help & tips" onClick={() => setShowHelpModal(true)} aria-label="Help">
-              <CircleHelp size={18} strokeWidth={1.8} />
-            </button>
-          </div>
-        </header>
-
-        <div className="page-content">
-          {error && (
-            <div className="alert error-alert">
-              <span className="alert-text">{error}</span>
-              <button className="alert-close" onClick={() => setError('')} aria-label="Dismiss error"><X size={15} strokeWidth={1.8} /></button>
-            </div>
           )}
-          {notice && (
-            <div className="alert success-alert">
-              <Check size={16} strokeWidth={1.8} />
-              <span className="alert-text">{notice}</span>
-              <button className="alert-close" onClick={() => setNotice('')} aria-label="Dismiss notice"><X size={15} strokeWidth={1.8} /></button>
-            </div>
-          )}
+          <button
+            type="button"
+            className="rosi-icon-btn"
+            title={`Theme: ${theme}`}
+            onClick={cycleTheme}
+            aria-label="Cycle theme"
+          >
+            {theme === 'light' ? <Sun size={16} strokeWidth={1.8} /> : theme === 'dark' ? <Moon size={16} strokeWidth={1.8} /> : <Monitor size={16} strokeWidth={1.8} />}
+          </button>
+          <button type="button" className="rosi-icon-btn" title="Help & tips" onClick={() => setShowHelpModal(true)} aria-label="Help">
+            <CircleHelp size={17} strokeWidth={1.8} />
+          </button>
+          <button type="button" className="rosi-icon-btn" title={t.contactSupport} onClick={() => setShowSupportModal(true)} aria-label={t.contactSupport}>
+            <Heart size={16} strokeWidth={1.8} />
+          </button>
+        </div>
+      </header>
 
-          {page === 'home' && (
-            <>
-              <div className="hero-banner">
-                <div>
-                  <h1>{t.heroTitle}</h1>
-                  <p>{t.heroSub}</p>
-                </div>
-                <div className="platform-chips">
-                  <PlatformPill name="YouTube" color="red" onClick={() => urlInputRef.current?.focus()} />
-                  <PlatformPill name="Facebook" color="blue" onClick={() => urlInputRef.current?.focus()} />
-                  <PlatformPill name="TikTok" color="white" onClick={() => urlInputRef.current?.focus()} />
-                </div>
+      <main className="rosi-main">
+        {(error || notice) && (
+          <div className="rosi-alerts">
+            {error && (
+              <div className="alert error-alert">
+                <span className="alert-text">{error}</span>
+                <button className="alert-close" onClick={() => setError('')} aria-label="Dismiss error"><X size={15} strokeWidth={1.8} /></button>
               </div>
+            )}
+            {notice && (
+              <div className="alert success-alert">
+                <Check size={16} strokeWidth={1.8} />
+                <span className="alert-text">{notice}</span>
+                <button className="alert-close" onClick={() => setNotice('')} aria-label="Dismiss notice"><X size={15} strokeWidth={1.8} /></button>
+              </div>
+            )}
+          </div>
+        )}
 
-              <section className="download-panel">
-                {!batchMode ? (
-                  <div className="url-entry">
-                    <Link2 size={18} strokeWidth={1.8} className="url-icon" />
+        {page === 'home' && (
+          <div className="rosi-home">
+            <div className="rosi-hero-wrap">
+              <section className="rosi-hero-card">
+                <h1>{t.rosiTitle}</h1>
+                <p>{t.rosiSub}</p>
+
+                <div className="rosi-url-row">
+                  <div className="rosi-input-wrap">
+                    <Link2 size={16} strokeWidth={1.8} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
                     <input
                       ref={urlInputRef}
                       value={url}
                       onChange={e => setUrl(e.target.value)}
                       onKeyDown={e => { if (e.key === 'Enter' && !analyzing) void analyze() }}
-                      placeholder={t.urlPlaceholder}
+                      placeholder="https://youtube.com/watch?v=..."
                       aria-label="Media URL"
                     />
                     {url && (
                       <button className="url-clear-btn" onClick={() => setUrl('')} title="Clear link" aria-label="Clear link">
-                        <X size={15} strokeWidth={1.8} />
+                        <X size={14} strokeWidth={1.8} />
                       </button>
                     )}
-                    <button className="paste-button" onClick={() => void pasteFromClipboard()} type="button" title={t.paste}>
-                      <ClipboardPaste size={16} strokeWidth={1.8} />
-                      <span>{t.paste}</span>
-                    </button>
-                    <button
-                      className="paste-button"
-                      onClick={() => { setBatchMode(true); setMedia(null); setAnalyzedUrl(''); setError('') }}
-                      type="button"
-                      title={t.batch}
-                    >
-                      <ListPlus size={16} strokeWidth={1.8} />
-                      <span>{t.batch}</span>
-                    </button>
-                    <button className="analyze-button" onClick={() => void analyze()} disabled={analyzing}>
-                      {analyzing ? <LoaderCircle className="spin" size={16} strokeWidth={1.8} /> : <Search size={16} strokeWidth={1.8} />}
-                      <span>{analyzing ? t.checking : t.checkLink}</span>
+                    <button className="rosi-paste-icon-btn" onClick={() => void pasteFromClipboard()} type="button" title={t.paste} aria-label={t.paste}>
+                      <ClipboardPaste size={15} strokeWidth={1.8} />
                     </button>
                   </div>
-                ) : (
-                  <div className="batch-panel">
-                    <div className="batch-head">
-                      <strong>{t.batch} (one HTTPS URL per line, up to 50)</strong>
-                      <button type="button" className="text-button" onClick={() => { setBatchMode(false); setError('') }}>
-                        Single link
-                      </button>
-                    </div>
-                    <textarea
-                      className="batch-textarea"
-                      rows={4}
-                      value={batchText}
-                      onChange={e => setBatchText(e.target.value)}
-                      placeholder={'https://www.youtube.com/watch?v=...\nhttps://www.tiktok.com/@.../video/...'}
-                    />
-                    <div className="preview-controls" style={{ marginTop: 10 }}>
-                      <div className="segmented">
-                        <button className={kind === 'video' ? 'selected' : ''} onClick={() => setKind('video')}>
-                          <Video size={16} strokeWidth={1.8} /> Video (MP4)
-                        </button>
-                        <button className={kind === 'audio' ? 'selected' : ''} onClick={() => setKind('audio')}>
-                          <Music2 size={16} strokeWidth={1.8} /> Audio (MP3)
-                        </button>
-                      </div>
-                      {kind === 'video' && (
-                        <label className="subtitle-toggle">
-                          <input type="checkbox" checked={includeSubtitles} onChange={e => setIncludeSubtitles(e.target.checked)} />
-                          <span>Subtitles (.srt)</span>
-                        </label>
-                      )}
-                      <button className="primary-button" onClick={() => void startBatchDownload()} disabled={submitting}>
-                        <Download size={16} strokeWidth={1.8} />
-                        <span>{submitting ? t.adding : `${t.download} (${extractBatchLinks(batchText).length})`}</span>
-                      </button>
-                    </div>
-                  </div>
-                )}
+                  <button className="rosi-primary-btn" onClick={() => void analyze()} disabled={analyzing}>
+                    {analyzing ? <LoaderCircle className="spin" size={16} strokeWidth={1.8} /> : <Download size={16} strokeWidth={1.8} />}
+                    <span>{analyzing ? t.checking : t.download}</span>
+                  </button>
+                </div>
 
-                {media && !batchMode && (
+                {media && (
                   <div className="media-preview">
                     <div className="preview-thumb">
                       {media.thumbnail ? <img src={media.thumbnail} alt="" /> : <FileVideo size={26} strokeWidth={1.8} />}
@@ -875,38 +821,141 @@ export default function App() {
                   </div>
                 )}
               </section>
+            </div>
 
-              <div className="stats-grid">
-                <StatCard icon={<Download size={18} strokeWidth={1.8} />} label={t.activeDownloads} value={String(runningTasks.length)} onClick={() => navigate('downloads')} />
-                <StatCard icon={<Check size={18} strokeWidth={1.8} />} label={t.completed} value={String(completedCount)} onClick={() => navigate('history')} />
-                <StatCard icon={<Gauge size={18} strokeWidth={1.8} />} label={t.concurrentDownloads} value={`${savedCapacity}`} onClick={() => navigate('settings')} />
+            <section className="rosi-queue-card">
+              <div className="rosi-queue-head">
+                <div className="rosi-queue-title">
+                  <ListVideo size={16} strokeWidth={1.8} style={{ color: 'var(--text-accent)' }} />
+                  <span>{t.queue}</span>
+                  <span className="rosi-count-pill">{queueTasks.length}</span>
+                </div>
+                <div className="rosi-queue-head-right">
+                  <div className="segmented" style={{ padding: 2 }}>
+                    <button type="button" className={kind === 'video' ? 'selected' : ''} onClick={() => setKind('video')} style={{ padding: '4px 9px', fontSize: 11.5 }}>
+                      MP4
+                    </button>
+                    <button type="button" className={kind === 'audio' ? 'selected' : ''} onClick={() => setKind('audio')} style={{ padding: '4px 9px', fontSize: 11.5 }}>
+                      MP3
+                    </button>
+                  </div>
+                  {kind === 'video' && (
+                    <label className="subtitle-toggle" style={{ fontSize: 11.5 }}>
+                      <input type="checkbox" checked={includeSubtitles} onChange={e => setIncludeSubtitles(e.target.checked)} />
+                      <span>.srt</span>
+                    </label>
+                  )}
+                  <button type="button" className="text-button" onClick={() => navigate('downloads')} style={{ fontSize: 12 }}>
+                    {t.viewAll} <ExternalLink size={13} strokeWidth={1.8} />
+                  </button>
+                </div>
               </div>
 
-              <div className="section-heading">
-                <div><h3>{t.recentDownloads}</h3></div>
-                <button className="text-button" onClick={() => navigate('history')}>
-                  {t.viewAll} <ExternalLink size={14} strokeWidth={1.8} />
+              <div className="rosi-queue-input-row">
+                <textarea
+                  className="rosi-queue-textarea"
+                  rows={1}
+                  value={batchText}
+                  onChange={e => setBatchText(e.target.value)}
+                  placeholder={t.batchPlaceholder}
+                />
+                <button
+                  type="button"
+                  className="rosi-primary-btn compact"
+                  onClick={() => void startBatchDownload()}
+                  disabled={submitting || extractBatchLinks(batchText).length === 0}
+                >
+                  <Plus size={15} strokeWidth={1.8} />
+                  <span>
+                    {submitting
+                      ? t.adding
+                      : extractBatchLinks(batchText).length > 0
+                        ? `${t.addUrls} (${extractBatchLinks(batchText).length})`
+                        : t.addUrls}
+                  </span>
                 </button>
               </div>
-              <TaskList
-                tasks={recentTasks}
-                t={t}
-                onPause={id => void pauseTask(id)}
-                onResume={id => void resumeTask(id)}
-                onCancel={id => void cancelTask(id)}
-                onOpen={path => void openTaskFile(path)}
-                onReveal={path => void revealTaskFile(path)}
-                onRetry={item => void retryTask(item)}
-                onCopyLink={link => void copyTaskLink(link)}
-                emptyTitle={t.emptyTitle}
-                emptyText={t.emptyRecent}
-              />
-            </>
-          )}
+
+              <div className="rosi-queue-controls">
+                <button
+                  type="button"
+                  className="rosi-pill-btn"
+                  disabled={submitting || (extractBatchLinks(batchText).length === 0 && pausedTasks.length === 0)}
+                  onClick={() => {
+                    if (extractBatchLinks(batchText).length > 0) void startBatchDownload()
+                    else if (pausedTasks.length > 0) void resumeAllTasks()
+                  }}
+                >
+                  <Play size={13} strokeWidth={1.8} />
+                  <span>{pausedTasks.length > 0 && extractBatchLinks(batchText).length === 0 ? t.resumeAll : t.startQueue}</span>
+                </button>
+                {runningTasks.length > 0 && (
+                  <button type="button" className="rosi-pill-btn" onClick={() => void pauseAllTasks()}>
+                    <Pause size={13} strokeWidth={1.8} />
+                    <span>{t.pauseAll}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="rosi-pill-btn"
+                  disabled={queueTasks.length === 0}
+                  onClick={() => setConfirmCancelAll(true)}
+                >
+                  <Square size={12} strokeWidth={1.8} />
+                  <span>{t.cancelQueue}</span>
+                </button>
+                <button
+                  type="button"
+                  className="rosi-pill-btn"
+                  disabled={!batchText && completedCount === 0}
+                  onClick={() => {
+                    if (batchText) setBatchText('')
+                    if (completedCount > 0) void clearCompletedTasks()
+                  }}
+                >
+                  <Trash2 size={13} strokeWidth={1.8} />
+                  <span>{t.clearQueue}</span>
+                </button>
+              </div>
+
+              {queueTasks.length > 0 ? (
+                <div className="rosi-queue-list">
+                  <TaskList
+                    tasks={queueTasks}
+                    t={t}
+                    onPause={id => void pauseTask(id)}
+                    onResume={id => void resumeTask(id)}
+                    onCancel={id => void cancelTask(id)}
+                    onOpen={path => void openTaskFile(path)}
+                    onReveal={path => void revealTaskFile(path)}
+                    onRetry={item => void retryTask(item)}
+                    onCopyLink={link => void copyTaskLink(link)}
+                    emptyTitle={t.emptyTitle}
+                    emptyText={t.queueStatusEmpty}
+                  />
+                </div>
+              ) : (
+                <div className="rosi-queue-empty">{t.queueStatusEmpty}</div>
+              )}
+            </section>
+
+            <footer className="rosi-footer">
+              <button type="button" className="rosi-footer-link" onClick={() => navigate('history')}>{t.history}</button>
+              <span>·</span>
+              <button type="button" className="rosi-footer-link" onClick={() => void openDownloadsFolder()}>{t.openFolder}</button>
+              <span>·</span>
+              <button type="button" className="rosi-footer-link" onClick={() => setShowSupportModal(true)}>{t.supportProject}</button>
+              <span>·</span>
+              <span>
+                {t.creditsLabel} <span className="rosi-footer-heart"><Heart size={12} fill="currentColor" strokeWidth={1.8} /></span>
+              </span>
+            </footer>
+          </div>
+        )}
 
           {page === 'downloads' && (
-            <>
-              <PageHeader title={t.queueTitle} subtitle={t.queueSub} />
+            <div className="rosi-subpage">
+              <PageHeader title={t.queueTitle} subtitle={t.queueSub} onBack={() => navigate('home')} backLabel={t.backToHome} />
               <div className="download-center-card">
                 <div className="dc-metrics">
                   <div className="dc-metric">
@@ -978,12 +1027,12 @@ export default function App() {
                 emptyActionLabel={t.newDownload}
                 onEmptyAction={() => navigate('home')}
               />
-            </>
+            </div>
           )}
 
           {page === 'history' && (
-            <>
-              <PageHeader title={t.historyTitle} subtitle={t.historySub} />
+            <div className="rosi-subpage">
+              <PageHeader title={t.historyTitle} subtitle={t.historySub} onBack={() => navigate('home')} backLabel={t.backToHome} />
               <div className="history-toolbar">
                 <label className="history-search">
                   <Search size={15} strokeWidth={1.8} />
@@ -1043,12 +1092,12 @@ export default function App() {
                 emptyTitle={t.emptyTitle}
                 emptyText={historyQuery || platformFilter !== 'all' || formatFilter !== 'all' || statusFilter !== 'all' ? t.noMatches : t.emptyHistory}
               />
-            </>
+            </div>
           )}
 
           {page === 'settings' && (
-            <>
-              <PageHeader title={t.settingsTitle} subtitle={t.settingsSub} />
+            <div className="rosi-subpage">
+              <PageHeader title={t.settingsTitle} subtitle={t.settingsSub} onBack={() => navigate('home')} backLabel={t.backToHome} />
               {settings && (
                 <div className="settings-card">
                   <div className="settings-section">
@@ -1338,10 +1387,45 @@ export default function App() {
                   </div>
                 </div>
               )}
-            </>
+            </div>
           )}
-        </div>
       </main>
+
+      {showSupportModal && (
+        <div className="modal-backdrop" onClick={() => setShowSupportModal(false)}>
+          <div className="help-modal" onClick={e => e.stopPropagation()} role="dialog" aria-modal="true" aria-label={t.contactSupport}>
+            <div className="modal-header">
+              <div className="modal-title">
+                <img src={appLogo} alt="" />
+                <div>
+                  <strong>{t.contactSupport}</strong>
+                  <span>{t.creditsLabel}</span>
+                </div>
+              </div>
+              <button className="icon-button small" onClick={() => setShowSupportModal(false)} aria-label="Close"><X size={16} strokeWidth={1.8} /></button>
+            </div>
+            <p style={{ margin: '0 0 14px', fontSize: 13, color: 'var(--text-secondary)' }}>{t.contactSupportSub}</p>
+            <div className="support-grid" style={{ gridTemplateColumns: '1fr' }}>
+              <button type="button" className="support-card" onClick={() => void openSupport('facebook')}>
+                <div className="support-card-icon"><MessageCircle size={17} strokeWidth={1.8} /></div>
+                <div className="support-card-text">
+                  <strong>{t.facebookPage}</strong>
+                  <span>nhemchan88</span>
+                </div>
+                <ExternalLink size={15} strokeWidth={1.8} className="support-arrow" />
+              </button>
+              <button type="button" className="support-card" onClick={() => void openSupport('telegram')}>
+                <div className="support-card-icon"><Send size={17} strokeWidth={1.8} /></div>
+                <div className="support-card-text">
+                  <strong>{t.telegramContact}</strong>
+                  <span>@nhemchan</span>
+                </div>
+                <ExternalLink size={15} strokeWidth={1.8} className="support-arrow" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {showHelpModal && (
         <div className="modal-backdrop" onClick={() => setShowHelpModal(false)}>
@@ -1539,42 +1623,17 @@ function appStateLabel(status: AppUpdateInfo['status'], progress: number, t?: ty
   })[status]
 }
 
-function NavButton({ icon, label, active, count, onClick }: { icon: React.ReactNode; label: string; active: boolean; count?: number; onClick: () => void }) {
+function PageHeader({ title, subtitle, onBack, backLabel }: { title: string; subtitle: string; onBack: () => void; backLabel: string }) {
   return (
-    <button className={`nav-button ${active ? 'active' : ''}`} onClick={onClick} title={label}>
-      {icon}
-      <span>{label}</span>
-      {count ? <b>{count}</b> : null}
-    </button>
-  )
-}
-
-function PlatformPill({ name, color, onClick }: { name: string; color: string; onClick: () => void }) {
-  return (
-    <button type="button" className={`platform-pill ${color}`} onClick={onClick}>
-      <i />
-      {name}
-    </button>
-  )
-}
-
-function StatCard({ icon, label, value, onClick }: { icon: React.ReactNode; label: string; value: string; onClick: () => void }) {
-  return (
-    <button className="stat-card" onClick={onClick} type="button">
-      <div className="stat-icon">{icon}</div>
-      <div className="stat-copy">
-        <div className="stat-value">{value}</div>
-        <div className="stat-label">{label}</div>
+    <div className="rosi-subpage-head">
+      <div className="simple-page-heading">
+        <h1>{title}</h1>
+        <p>{subtitle}</p>
       </div>
-    </button>
-  )
-}
-
-function PageHeader({ title, subtitle }: { title: string; subtitle: string }) {
-  return (
-    <div className="simple-page-heading">
-      <h1>{title}</h1>
-      <p>{subtitle}</p>
+      <button type="button" className="secondary-button" onClick={onBack}>
+        <ArrowLeft size={15} strokeWidth={1.8} />
+        <span>{backLabel}</span>
+      </button>
     </div>
   )
 }

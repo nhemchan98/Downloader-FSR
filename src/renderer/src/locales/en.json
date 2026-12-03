@@ -106,5 +106,15 @@
   "emptyRecent": "Add a link above to start downloading.",
   "emptyQueue": "Add a link from the Home page to start downloading.",
   "emptyHistory": "No download history yet.",
-  "noMatches": "No matching downloads found."
+  "noMatches": "No matching downloads found.",
+  "rosiTitle": "Download Videos",
+  "rosiSub": "Paste a video URL to get started",
+  "batchPlaceholder": "Paste one or more URLs, one per line",
+  "addUrls": "Add URLs",
+  "startQueue": "Start Queue",
+  "cancelQueue": "Cancel Queue",
+  "clearQueue": "Clear Queue",
+  "queueStatusEmpty": "Queue status updates will appear here.",
+  "backToHome": "Back to Home",
+  "supportProject": "Support"
 }
