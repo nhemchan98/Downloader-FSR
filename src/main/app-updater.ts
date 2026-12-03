@@ -67,10 +67,11 @@ export class AppUpdateService {
     })
 
     autoUpdater.on('error', err => {
-      this.state = {
-        ...this.state,
-        status: 'error',
-        error: err instanceof Error ? err.message : 'App update check failed.'
+      const msg = err instanceof Error ? err.message : 'App update check failed.'
+      if (/no published versions/i.test(msg)) {
+        this.state = { ...this.state, availableVersion: null, status: 'up-to-date', progress: 0, error: null }
+      } else {
+        this.state = { ...this.state, status: 'error', error: msg }
       }
       this.emit()
     })
@@ -102,10 +103,11 @@ export class AppUpdateService {
       try {
         await autoUpdater.checkForUpdates()
       } catch (err) {
-        this.state = {
-          ...this.state,
-          status: 'error',
-          error: err instanceof Error ? err.message : 'Could not check for app updates.'
+        const msg = err instanceof Error ? err.message : 'Could not check for app updates.'
+        if (/no published versions/i.test(msg)) {
+          this.state = { ...this.state, availableVersion: null, status: 'up-to-date', progress: 0, error: null }
+        } else {
+          this.state = { ...this.state, status: 'error', error: msg }
         }
         this.emit()
       }

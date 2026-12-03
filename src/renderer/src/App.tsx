@@ -4,7 +4,7 @@ import {
   FileAudio, FileVideo, FolderOpen, Gauge, History, Home, Link2, LoaderCircle, Moon, Music2,
   Play, Plus, RefreshCw, RotateCcw, Search, Settings2, ShieldCheck, SlidersHorizontal, Sun, Trash2, Video, X
 } from 'lucide-react'
-import type { AppSettings, AppUpdateInfo, MediaInfo, MediaKind, DownloadTask, ToolId, ToolSource, ToolUpdateSnapshot } from '../../shared/contracts'
+import type { AppSettings, AppUpdateInfo, MediaFormat, MediaInfo, MediaKind, DownloadTask, ToolId, ToolSource, ToolUpdateSnapshot } from '../../shared/contracts'
 import { useDownloadStore } from './stores/download-store'
 import appLogo from './assets/logo.png'
 
@@ -143,6 +143,30 @@ export default function App() {
     })
   }, [tasks, historyQuery])
   const recentTasks = tasks.slice(0, 4)
+  const videoQualities = useMemo(() => {
+    if (!media) return []
+    const grouped = new Map<string, { format: MediaFormat; height: number }>()
+    const score = (f: MediaFormat) =>
+      (f.ext.toLowerCase() === 'mp4' ? 4 : 0) + (f.hasAudio ? 2 : 0) + (f.filesize ? 1 : 0)
+
+    for (const f of media.formats) {
+      if (!f.hasVideo) continue
+      const height = parseVideoHeight(f)
+      const key = height > 0 ? String(height) : f.resolution
+      const existing = grouped.get(key)
+      if (!existing || score(f) > score(existing.format)) {
+        grouped.set(key, { format: f, height })
+      }
+    }
+
+    return [...grouped.values()]
+      .sort((a, b) => b.height - a.height)
+      .map(({ format, height }) => ({
+        format,
+        height,
+        label: height > 0 ? qualityLabel(height) : format.resolution
+      }))
+  }, [media])
 
   async function pasteFromClipboard() {
     setError('')
@@ -503,7 +527,7 @@ export default function App() {
                         {media.platform} {media.uploader ? `· ${media.uploader}` : ''}
                       </div>
                       <strong title={media.title}>{media.title}</strong>
-                      <small>{media.formats.length} quality options found</small>
+                      <small>{videoQualities.length} video {videoQualities.length === 1 ? 'quality' : 'qualities'} available</small>
                     </div>
                     <button className="clear-preview" onClick={() => { setMedia(null); setAnalyzedUrl('') }} title="Close preview" aria-label="Close preview">
                       <X size={16} />
@@ -523,11 +547,11 @@ export default function App() {
                           <span>QUALITY</span>
                           <select value={selectedFormat} onChange={e => setSelectedFormat(e.target.value)}>
                             <option value="best">Best available (Auto)</option>
-                            {media.formats.filter(f => f.hasVideo).map((f, idx) => {
+                            {videoQualities.map(({ format: f, label }, idx) => {
                               const size = formatBytes(f.filesize)
                               return (
                                 <option key={`${f.formatId}-${idx}`} value={f.formatId}>
-                                  {f.resolution} · {f.ext.toUpperCase()}{size ? ` · ${size}` : ''}{f.note ? ` (${f.note})` : ''}
+                                  {label} · MP4{size ? ` · ~${size}` : ''}
                                 </option>
                               )
                             })}
@@ -976,6 +1000,21 @@ export default function App() {
 
 function pageTitle(page: Page) {
   return ({ home: 'Home', downloads: 'Queue', history: 'History', settings: 'Settings' })[page]
+}
+
+function parseVideoHeight(f: MediaFormat): number {
+  const dim = f.resolution.match(/\d+\s*x\s*(\d+)/i)
+  if (dim) return Number.parseInt(dim[1], 10)
+  const p = `${f.resolution} ${f.note}`.match(/(\d{3,4})p\b/i)
+  return p ? Number.parseInt(p[1], 10) : 0
+}
+
+function qualityLabel(height: number): string {
+  if (height >= 2160) return `${height}p (4K)`
+  if (height >= 1440) return `${height}p (2K)`
+  if (height >= 1080) return `${height}p (Full HD)`
+  if (height >= 720) return `${height}p (HD)`
+  return `${height}p`
 }
 
 function sourceLabel(source: ToolSource) {
