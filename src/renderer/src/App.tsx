@@ -1,11 +1,12 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   Check, ChevronDown, CircleHelp, ClipboardPaste, Cpu, Download, ExternalLink,
-  FileAudio, FileVideo, FolderOpen, Gauge, History, Home, Link2, LoaderCircle, Moon, Music2,
+  FileAudio, FileVideo, FolderOpen, Gauge, History, Home, Link2, ListPlus, LoaderCircle, Moon, Music2,
   Play, Plus, RefreshCw, RotateCcw, Search, Settings2, ShieldCheck, SlidersHorizontal, Sun, Trash2, Video, X
 } from 'lucide-react'
 import type { AppSettings, AppUpdateInfo, MediaFormat, MediaInfo, MediaKind, DownloadTask, ToolId, ToolSource, ToolUpdateSnapshot } from '../../shared/contracts'
 import { useDownloadStore } from './stores/download-store'
+import { translations, type Lang } from './i18n'
 import appLogo from './assets/logo.png'
 
 type Page = 'home' | 'downloads' | 'history' | 'settings'
@@ -45,6 +46,10 @@ export default function App() {
   const [kind, setKind] = useState<MediaKind>('video')
   const [media, setMedia] = useState<MediaInfo | null>(null)
   const [selectedFormat, setSelectedFormat] = useState('best')
+  const [includeSubtitles, setIncludeSubtitles] = useState(false)
+  const [batchMode, setBatchMode] = useState(false)
+  const [batchText, setBatchText] = useState('')
+  const [selectedPlaylistUrls, setSelectedPlaylistUrls] = useState<string[]>([])
   const [analyzing, setAnalyzing] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -65,6 +70,14 @@ export default function App() {
       return 'light'
     }
   })
+  const [lang, setLang] = useState<Lang>(() => {
+    try {
+      return localStorage.getItem('fsr:lang') === 'km' ? 'km' : 'en'
+    } catch {
+      return 'en'
+    }
+  })
+  const t = translations[lang]
   const analyzeSeqRef = useRef(0)
   const prevThemeRef = useRef(theme)
   const tasks = useDownloadStore(s => s.tasks)
@@ -111,6 +124,10 @@ export default function App() {
       root.classList.remove('theme-switching')
     }
   }, [theme])
+
+  useEffect(() => {
+    try { localStorage.setItem('fsr:lang', lang) } catch {}
+  }, [lang])
 
   useEffect(() => {
     if (!showHelpModal && !showUpdateModal) return
@@ -173,6 +190,15 @@ export default function App() {
     try {
       const text = (await navigator.clipboard.readText()).trim()
       if (!text) { setError('Your clipboard is empty.'); return }
+      const lines = extractBatchLinks(text)
+      if (lines.length > 1) {
+        setBatchMode(true)
+        setBatchText(lines.join('\n'))
+        setMedia(null)
+        setAnalyzedUrl('')
+        return
+      }
+      setBatchMode(false)
       setUrl(text)
       void analyze(text)
     } catch {
@@ -183,7 +209,7 @@ export default function App() {
   async function analyze(overrideUrl?: string) {
     if (analyzing) return
     const targetUrl = (overrideUrl ?? url).trim()
-    setError(''); setNotice(''); setMedia(null); setAnalyzedUrl('')
+    setError(''); setNotice(''); setMedia(null); setAnalyzedUrl(''); setSelectedPlaylistUrls([])
     if (!targetUrl) { setError('Paste a video or audio link first.'); return }
     const seq = ++analyzeSeqRef.current
     setAnalyzing(true)
@@ -192,8 +218,12 @@ export default function App() {
       if (seq !== analyzeSeqRef.current) return
       setMedia(result)
       setAnalyzedUrl(targetUrl)
-      const preferred = result.formats.find(f => f.hasVideo && f.hasAudio) ?? result.formats.find(f => f.hasVideo)
-      setSelectedFormat(preferred?.formatId ?? 'best')
+      if (result.playlistItems?.length) {
+        setSelectedPlaylistUrls(result.playlistItems.map(item => item.url))
+      } else {
+        const preferred = result.formats.find(f => f.hasVideo && f.hasAudio) ?? result.formats.find(f => f.hasVideo)
+        setSelectedFormat(preferred?.formatId ?? 'best')
+      }
     } catch (e) {
       if (seq === analyzeSeqRef.current) setError(e instanceof Error ? e.message : 'Could not analyze this link.')
     } finally {
@@ -205,12 +235,34 @@ export default function App() {
     if (!media || !analyzedUrl || submitting) return
     setError(''); setNotice(''); setSubmitting(true)
     try {
-      const selected = media.formats.find(f => f.formatId === selectedFormat)
-      const formatId = kind === 'audio' ? 'bestaudio/best' : selected && !selected.hasAudio ? `${selectedFormat}+bestaudio/best` : selectedFormat
-      await window.fsr.enqueue({ url: analyzedUrl, kind, formatId })
-      setNotice('Added to your download queue.')
+      if (media.playlistItems?.length) {
+        if (!selectedPlaylistUrls.length) {
+          setError('Select at least one video from the playlist.')
+          return
+        }
+        await window.fsr.enqueueBatch(
+          selectedPlaylistUrls.map(itemUrl => ({
+            url: itemUrl,
+            kind,
+            formatId: kind === 'audio' ? 'bestaudio/best' : 'best',
+            includeSubtitles: kind === 'video' ? includeSubtitles : false
+          }))
+        )
+        setNotice(`Added ${selectedPlaylistUrls.length} playlist item${selectedPlaylistUrls.length > 1 ? 's' : ''} to queue.`)
+      } else {
+        const selected = media.formats.find(f => f.formatId === selectedFormat)
+        const formatId = kind === 'audio' ? 'bestaudio/best' : selected && !selected.hasAudio ? `${selectedFormat}+bestaudio/best` : selectedFormat
+        await window.fsr.enqueue({
+          url: analyzedUrl,
+          kind,
+          formatId,
+          includeSubtitles: kind === 'video' ? includeSubtitles : false
+        })
+        setNotice('Added to your download queue.')
+      }
       setMedia(null)
       setAnalyzedUrl('')
+      setSelectedPlaylistUrls([])
       setUrl('')
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not start download.')
@@ -219,10 +271,37 @@ export default function App() {
     }
   }
 
+  async function startBatchDownload() {
+    if (submitting) return
+    const links = extractBatchLinks(batchText)
+    if (!links.length) {
+      setError('Paste at least one valid HTTPS link.')
+      return
+    }
+    setError(''); setNotice(''); setSubmitting(true)
+    try {
+      await window.fsr.enqueueBatch(
+        links.map(link => ({
+          url: link,
+          kind,
+          formatId: kind === 'audio' ? 'bestaudio/best' : 'best',
+          includeSubtitles: kind === 'video' ? includeSubtitles : false
+        }))
+      )
+      setNotice(`Added ${links.length} link${links.length > 1 ? 's' : ''} to your download queue.`)
+      setBatchText('')
+      setBatchMode(false)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not queue batch links.')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
   async function retryTask(task: DownloadTask) {
     setError(''); setNotice('')
     try {
-      await window.fsr.enqueue({ url: task.url, kind: task.kind, formatId: task.formatId })
+      await window.fsr.enqueue({ url: task.url, kind: task.kind, formatId: task.formatId, includeSubtitles: task.includeSubtitles })
       setNotice(`Re-queued "${task.title}".`)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not retry download.')
@@ -258,6 +337,35 @@ export default function App() {
     setError('')
     try { await window.fsr.cancel(id) }
     catch (e) { setError(e instanceof Error ? e.message : 'Could not cancel download.') }
+  }
+
+  async function cancelAllTasks() {
+    setError('')
+    try {
+      await window.fsr.cancelAll()
+      setNotice('Cancelled active downloads.')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not cancel downloads.')
+    }
+  }
+
+  async function retryFailedTasks() {
+    const failed = tasks.filter(item => item.status === 'failed')
+    if (!failed.length) return
+    setError(''); setNotice('')
+    try {
+      await window.fsr.enqueueBatch(
+        failed.slice(0, 50).map(item => ({
+          url: item.url,
+          kind: item.kind,
+          formatId: item.formatId,
+          includeSubtitles: item.includeSubtitles
+        }))
+      )
+      setNotice(`Re-queued ${Math.min(failed.length, 50)} failed item${failed.length > 1 ? 's' : ''}.`)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not retry failed downloads.')
+    }
   }
 
   async function removeTask(id: string) {
@@ -367,22 +475,22 @@ export default function App() {
           <div className="brand-mark"><img src={appLogo} alt="Downloader FSR" /></div>
           <div className="brand-text">
             <div className="brand-name">Downloader <span>FSR</span></div>
-            <div className="brand-sub">Media Saver</div>
+            <div className="brand-sub">{t.mediaSaver}</div>
           </div>
         </div>
 
         <nav className="nav-list">
-          <NavButton icon={<Home size={17} />} label="Home" active={page === 'home'} onClick={() => navigate('home')} />
-          <NavButton icon={<Download size={17} />} label="Queue" count={activeTasks.length} active={page === 'downloads'} onClick={() => navigate('downloads')} />
-          <NavButton icon={<History size={17} />} label="History" active={page === 'history'} onClick={() => navigate('history')} />
-          <NavButton icon={<Settings2 size={17} />} label="Settings" count={toolUpdateCount} active={page === 'settings'} onClick={() => navigate('settings')} />
+          <NavButton icon={<Home size={17} />} label={t.home} active={page === 'home'} onClick={() => navigate('home')} />
+          <NavButton icon={<Download size={17} />} label={t.queue} count={activeTasks.length} active={page === 'downloads'} onClick={() => navigate('downloads')} />
+          <NavButton icon={<History size={17} />} label={t.history} active={page === 'history'} onClick={() => navigate('history')} />
+          <NavButton icon={<Settings2 size={17} />} label={t.settings} count={toolUpdateCount} active={page === 'settings'} onClick={() => navigate('settings')} />
         </nav>
 
         <div className="sidebar-spacer" />
 
         <button className="sidebar-folder-btn" onClick={() => void openDownloadsFolder()}>
           <FolderOpen size={15} />
-          <span>Open downloads</span>
+          <span>{t.openDownloads}</span>
         </button>
       </aside>
 
@@ -434,10 +542,10 @@ export default function App() {
                     ? `Updating ${updatingTool.name} ${Math.round(updatingTool.progress)}%`
                     : `Updating ${updatingTool?.name ?? 'engines'}…`
                   : toolStatus?.checking
-                    ? 'Checking updates…'
+                    ? t.checkingUpdates
                     : toolUpdateCount > 0
                       ? `${toolUpdateCount} update${toolUpdateCount > 1 ? 's' : ''} available`
-                      : 'Engines ready'}
+                      : t.enginesReady}
               </span>
             </button>
             <button
@@ -473,8 +581,8 @@ export default function App() {
             <>
               <div className="hero-banner">
                 <div>
-                  <h1>Save videos &amp; audio in seconds</h1>
-                  <p>Paste a link from YouTube, Facebook, or TikTok to preview quality options and download locally.</p>
+                  <h1>{t.heroTitle}</h1>
+                  <p>{t.heroSub}</p>
                 </div>
                 <div className="platform-chips">
                   <PlatformPill name="YouTube" color="red" />
@@ -484,46 +592,139 @@ export default function App() {
               </div>
 
               <section className="download-panel">
-                <div className="url-entry">
-                  <Link2 size={18} className="url-icon" />
-                  <input
-                    value={url}
-                    onChange={e => setUrl(e.target.value)}
-                    onKeyDown={e => { if (e.key === 'Enter' && !analyzing) void analyze() }}
-                    placeholder="Paste a YouTube, Facebook, or TikTok URL here..."
-                    aria-label="Media URL"
-                  />
-                  {url && (
-                    <button className="url-clear-btn" onClick={() => setUrl('')} title="Clear link" aria-label="Clear link">
-                      <X size={15} />
+                {!batchMode ? (
+                  <div className="url-entry">
+                    <Link2 size={18} className="url-icon" />
+                    <input
+                      value={url}
+                      onChange={e => setUrl(e.target.value)}
+                      onKeyDown={e => { if (e.key === 'Enter' && !analyzing) void analyze() }}
+                      placeholder={t.urlPlaceholder}
+                      aria-label="Media URL"
+                    />
+                    {url && (
+                      <button className="url-clear-btn" onClick={() => setUrl('')} title="Clear link" aria-label="Clear link">
+                        <X size={15} />
+                      </button>
+                    )}
+                    <button className="paste-button" onClick={() => void pasteFromClipboard()} type="button" title="Paste from clipboard">
+                      <ClipboardPaste size={15} />
+                      <span>{t.paste}</span>
                     </button>
-                  )}
-                  <button className="paste-button" onClick={() => void pasteFromClipboard()} type="button" title="Paste from clipboard">
-                    <ClipboardPaste size={15} />
-                    <span>Paste</span>
-                  </button>
-                  <button className="analyze-button" onClick={() => void analyze()} disabled={analyzing}>
-                    {analyzing ? <LoaderCircle className="spin" size={16} /> : <Search size={15} />}
-                    <span>{analyzing ? 'Checking…' : 'Check link'}</span>
-                  </button>
-                </div>
+                    <button
+                      className="paste-button"
+                      onClick={() => { setBatchMode(true); setMedia(null); setAnalyzedUrl(''); setError('') }}
+                      type="button"
+                      title="Paste multiple links at once"
+                    >
+                      <ListPlus size={15} />
+                      <span>{t.batch}</span>
+                    </button>
+                    <button className="analyze-button" onClick={() => void analyze()} disabled={analyzing}>
+                      {analyzing ? <LoaderCircle className="spin" size={16} /> : <Search size={15} />}
+                      <span>{analyzing ? t.checking : t.checkLink}</span>
+                    </button>
+                  </div>
+                ) : (
+                  <div className="batch-panel">
+                    <div className="batch-head">
+                      <strong>Batch links (one URL per line, up to 50)</strong>
+                      <button type="button" className="text-button" onClick={() => { setBatchMode(false); setError('') }}>
+                        Single link
+                      </button>
+                    </div>
+                    <textarea
+                      className="batch-textarea"
+                      rows={4}
+                      value={batchText}
+                      onChange={e => setBatchText(e.target.value)}
+                      placeholder={'https://www.youtube.com/watch?v=...\nhttps://www.tiktok.com/@.../video/...'}
+                    />
+                    <div className="preview-controls" style={{ marginTop: 10 }}>
+                      <div className="segmented">
+                        <button className={kind === 'video' ? 'selected' : ''} onClick={() => setKind('video')}>
+                          <Video size={15} /> Video (MP4)
+                        </button>
+                        <button className={kind === 'audio' ? 'selected' : ''} onClick={() => setKind('audio')}>
+                          <Music2 size={15} /> Audio (MP3)
+                        </button>
+                      </div>
+                      {kind === 'video' && (
+                        <label className="subtitle-toggle">
+                          <input type="checkbox" checked={includeSubtitles} onChange={e => setIncludeSubtitles(e.target.checked)} />
+                          <span>Subtitles (.srt)</span>
+                        </label>
+                      )}
+                      <button className="primary-button" onClick={() => void startBatchDownload()} disabled={submitting}>
+                        <Download size={15} />
+                        <span>{submitting ? 'Adding…' : `Add ${extractBatchLinks(batchText).length || ''} to queue`.trim()}</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
 
-                {media && (
+                {media && !batchMode && (
                   <div className="media-preview">
                     <div className="preview-thumb">
                       {media.thumbnail ? <img src={media.thumbnail} alt="" /> : <FileVideo size={26} />}
-                      <span>{formatDuration(media.duration)}</span>
+                      <span>{media.playlistItems?.length ? `${media.playlistItems.length} videos` : formatDuration(media.duration)}</span>
                     </div>
                     <div className="preview-info">
                       <div className="preview-platform">
                         {media.platform} {media.uploader ? `· ${media.uploader}` : ''}
                       </div>
                       <strong title={media.title}>{media.title}</strong>
-                      <small>{videoQualities.length} video {videoQualities.length === 1 ? 'quality' : 'qualities'} available</small>
+                      <small>
+                        {media.playlistItems?.length
+                          ? `Playlist · ${selectedPlaylistUrls.length} of ${media.playlistItems.length} selected`
+                          : `${videoQualities.length} video ${videoQualities.length === 1 ? 'quality' : 'qualities'} available`}
+                      </small>
                     </div>
-                    <button className="clear-preview" onClick={() => { setMedia(null); setAnalyzedUrl('') }} title="Close preview" aria-label="Close preview">
+                    <button className="clear-preview" onClick={() => { setMedia(null); setAnalyzedUrl(''); setSelectedPlaylistUrls([]) }} title="Close preview" aria-label="Close preview">
                       <X size={16} />
                     </button>
+
+                    {media.playlistItems && media.playlistItems.length > 0 && (
+                      <div className="playlist-box">
+                        <div className="playlist-actions">
+                          <button
+                            type="button"
+                            className="text-button"
+                            onClick={() => setSelectedPlaylistUrls(media.playlistItems!.map(i => i.url))}
+                          >
+                            Select all
+                          </button>
+                          <button
+                            type="button"
+                            className="text-button"
+                            onClick={() => setSelectedPlaylistUrls([])}
+                          >
+                            Deselect all
+                          </button>
+                        </div>
+                        <div className="playlist-list">
+                          {media.playlistItems.map((item, idx) => {
+                            const checked = selectedPlaylistUrls.includes(item.url)
+                            return (
+                              <label className="playlist-item" key={`${item.url}-${idx}`}>
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={e => {
+                                    setSelectedPlaylistUrls(prev =>
+                                      e.target.checked ? [...prev, item.url] : prev.filter(u => u !== item.url)
+                                    )
+                                  }}
+                                />
+                                <span className="playlist-index">{idx + 1}.</span>
+                                <span className="playlist-title" title={item.title}>{item.title}</span>
+                                <span className="playlist-dur">{formatDuration(item.duration)}</span>
+                              </label>
+                            )
+                          })}
+                        </div>
+                      </div>
+                    )}
 
                     <div className="preview-controls">
                       <div className="segmented">
@@ -534,7 +735,7 @@ export default function App() {
                           <Music2 size={15} /> Audio (MP3)
                         </button>
                       </div>
-                      {kind === 'video' ? (
+                      {kind === 'video' && !media.playlistItems?.length ? (
                         <label className="format-select">
                           <span>QUALITY</span>
                           <select value={selectedFormat} onChange={e => setSelectedFormat(e.target.value)}>
@@ -550,15 +751,32 @@ export default function App() {
                           </select>
                           <ChevronDown size={15} />
                         </label>
-                      ) : (
+                      ) : kind === 'audio' ? (
                         <div className="audio-format">
                           <FileAudio size={15} />
                           <span>MP3 · Best audio quality</span>
                         </div>
+                      ) : (
+                        <div className="audio-format">
+                          <Video size={15} />
+                          <span>MP4 · Best quality (Auto)</span>
+                        </div>
+                      )}
+                      {kind === 'video' && (media.hasSubtitles || Boolean(media.playlistItems?.length)) && (
+                        <label className="subtitle-toggle" title="Download English/Khmer subtitles if available">
+                          <input type="checkbox" checked={includeSubtitles} onChange={e => setIncludeSubtitles(e.target.checked)} />
+                          <span>Subtitles (.srt)</span>
+                        </label>
                       )}
                       <button className="primary-button" onClick={() => void startDownload()} disabled={submitting}>
                         <Download size={15} />
-                        <span>{submitting ? 'Adding…' : 'Download'}</span>
+                        <span>
+                          {submitting
+                            ? t.adding
+                            : media.playlistItems?.length
+                              ? `${t.download} (${selectedPlaylistUrls.length})`
+                              : t.download}
+                        </span>
                       </button>
                     </div>
                   </div>
@@ -566,17 +784,17 @@ export default function App() {
               </section>
 
               <div className="stats-grid">
-                <StatCard icon={<Download size={16} />} label="Active now" value={String(activeTasks.length)} onClick={() => navigate('downloads')} />
-                <StatCard icon={<Check size={16} />} label="Completed" value={String(completedCount)} onClick={() => navigate('history')} />
-                <StatCard icon={<Gauge size={16} />} label="Max parallel" value={`${savedCapacity}`} onClick={() => navigate('settings')} />
+                <StatCard icon={<Download size={16} />} label={t.activeNow} value={String(activeTasks.length)} onClick={() => navigate('downloads')} />
+                <StatCard icon={<Check size={16} />} label={t.completed} value={String(completedCount)} onClick={() => navigate('history')} />
+                <StatCard icon={<Gauge size={16} />} label={t.maxParallel} value={`${savedCapacity}`} onClick={() => navigate('settings')} />
               </div>
 
               <div className="section-heading">
                 <div>
-                  <h3>Recent downloads</h3>
+                  <h3>{t.recentDownloads}</h3>
                 </div>
                 <button className="text-button" onClick={() => navigate('history')}>
-                  View all <ExternalLink size={13} />
+                  {t.viewAll} <ExternalLink size={13} />
                 </button>
               </div>
               <TaskList
@@ -585,18 +803,25 @@ export default function App() {
                 onOpen={path => void openTaskFile(path)}
                 onReveal={path => void revealTaskFile(path)}
                 onRetry={task => void retryTask(task)}
-                emptyText="Paste a link above to start your first download."
+                emptyText={t.emptyRecent}
               />
             </>
           )}
 
           {page === 'downloads' && (
             <>
-              <PageHeader title="Download queue" subtitle="Active and waiting downloads." />
+              <PageHeader title={t.queueTitle} subtitle={t.queueSub} />
               <div className="queue-summary">
-                <div><span className="summary-dot active-dot" /> {activeTasks.length} active</div>
-                <div><span className="summary-dot done-dot" /> {completedCount} completed</div>
-                <button className="text-button" onClick={() => navigate('home')}><Plus size={15} /> New download</button>
+                <div><span className="summary-dot active-dot" /> {activeTasks.length} {t.activeNow}</div>
+                <div><span className="summary-dot done-dot" /> {completedCount} {t.completed}</div>
+                <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 10 }}>
+                  {activeTasks.length > 0 && (
+                    <button className="secondary-button" onClick={() => void cancelAllTasks()}>
+                      <X size={14} /> {t.cancelAll}
+                    </button>
+                  )}
+                  <button className="text-button" onClick={() => navigate('home')}><Plus size={15} /> {t.newDownload}</button>
+                </div>
               </div>
               <TaskList
                 tasks={activeTasks}
@@ -604,21 +829,21 @@ export default function App() {
                 onOpen={path => void openTaskFile(path)}
                 onReveal={path => void revealTaskFile(path)}
                 onRetry={task => void retryTask(task)}
-                emptyText="Your queue is empty. Paste a link on the Home tab to begin."
+                emptyText={t.emptyQueue}
               />
             </>
           )}
 
           {page === 'history' && (
             <>
-              <PageHeader title="Download history" subtitle="Completed, failed, and cancelled items saved on this device." />
+              <PageHeader title={t.historyTitle} subtitle={t.historySub} />
               <div className="history-toolbar">
                 <label className="history-search">
                   <Search size={14} />
                   <input
                     value={historyQuery}
                     onChange={e => setHistoryQuery(e.target.value)}
-                    placeholder="Filter by title, platform, or format..."
+                    placeholder={t.filterPlaceholder}
                     aria-label="Filter history"
                   />
                   {historyQuery && (
@@ -627,17 +852,22 @@ export default function App() {
                     </button>
                   )}
                 </label>
-                {tasks.some(t => ['completed', 'failed', 'cancelled'].includes(t.status)) && (
+                {tasks.some(tItem => tItem.status === 'failed') && (
+                  <button className="secondary-button" onClick={() => void retryFailedTasks()}>
+                    <RotateCcw size={14} /> {t.retryFailed}
+                  </button>
+                )}
+                {tasks.some(tItem => ['completed', 'failed', 'cancelled'].includes(tItem.status)) && (
                   confirmClear ? (
                     <div className="clear-confirm-group">
                       <button className="danger-button" onClick={() => void clearHistory()}>
-                        <Trash2 size={14} /> Confirm clear
+                        <Trash2 size={14} /> {t.confirmClear}
                       </button>
-                      <button className="secondary-button" onClick={() => setConfirmClear(false)}>Cancel</button>
+                      <button className="secondary-button" onClick={() => setConfirmClear(false)}>{t.cancel}</button>
                     </div>
                   ) : (
                     <button className="secondary-button" onClick={() => setConfirmClear(true)}>
-                      <Trash2 size={14} /> Clear history
+                      <Trash2 size={14} /> {t.clearHistory}
                     </button>
                   )
                 )}
@@ -649,14 +879,14 @@ export default function App() {
                 onReveal={path => void revealTaskFile(path)}
                 onRetry={task => void retryTask(task)}
                 onRemove={id => void removeTask(id)}
-                emptyText={historyQuery ? 'No matching downloads found.' : 'Nothing in your history yet.'}
+                emptyText={historyQuery ? t.noMatches : t.emptyHistory}
               />
             </>
           )}
 
           {page === 'settings' && (
             <>
-              <PageHeader title="Settings" subtitle="Choose where files go and how downloads run." />
+              <PageHeader title={t.settingsTitle} subtitle={t.settingsSub} />
               {settings && (
                 <div className="settings-card">
                   <div className="settings-section">
@@ -714,8 +944,8 @@ export default function App() {
                   <div className="settings-section">
                     <div className="settings-icon">{theme === 'light' ? <Sun size={17} /> : <Moon size={17} />}</div>
                     <div className="settings-copy">
-                      <h3>Appearance</h3>
-                      <p>Light mode is the default. Switch anytime.</p>
+                      <h3>{t.appearance}</h3>
+                      <p>{t.appearanceSub}</p>
                       <div className="segmented settings-segment">
                         <button type="button" className={theme === 'light' ? 'selected' : ''} onClick={() => setTheme('light')}>
                           <Sun size={15} /> Light
@@ -724,6 +954,24 @@ export default function App() {
                           <Moon size={15} /> Dark
                         </button>
                       </div>
+                      <h3 style={{ marginTop: 14 }}>{t.language}</h3>
+                      <p>{t.languageSub}</p>
+                      <div className="segmented settings-segment">
+                        <button type="button" className={lang === 'en' ? 'selected' : ''} onClick={() => setLang('en')}>
+                          English
+                        </button>
+                        <button type="button" className={lang === 'km' ? 'selected' : ''} onClick={() => setLang('km')}>
+                          ភាសាខ្មែរ
+                        </button>
+                      </div>
+                      <label className="auto-update-toggle" style={{ marginTop: 12, marginBottom: 0 }}>
+                        <input
+                          type="checkbox"
+                          checked={settings.minimizeToTray}
+                          onChange={e => setSettings({ ...settings, minimizeToTray: e.target.checked })}
+                        />
+                        <span>Keep running in System Tray when window is closed</span>
+                      </label>
                     </div>
                   </div>
                   <div className="settings-divider" />
@@ -992,6 +1240,21 @@ export default function App() {
 
 function pageTitle(page: Page) {
   return ({ home: 'Home', downloads: 'Queue', history: 'History', settings: 'Settings' })[page]
+}
+
+function extractBatchLinks(raw: string): string[] {
+  const seen = new Set<string>()
+  const links: string[] = []
+  for (const part of raw.split(/\s+/)) {
+    const trimmed = part.trim()
+    if (!trimmed.startsWith('https://')) continue
+    if (!seen.has(trimmed)) {
+      seen.add(trimmed)
+      links.push(trimmed)
+    }
+    if (links.length >= 50) break
+  }
+  return links
 }
 
 function parseVideoHeight(f: MediaFormat): number {

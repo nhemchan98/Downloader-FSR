@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, session, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, session, shell, Tray } from 'electron'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
@@ -10,6 +10,8 @@ import { ToolUpdateService } from './updater'
 const APP_ID = 'com.downloaderfsr.desktop'
 const RENDERER_HTML_PATH = join(__dirname, '../renderer/index.html')
 let mainWindow: BrowserWindow | null = null
+let tray: Tray | null = null
+let isQuitting = false
 let service: DownloaderService
 let updater: ToolUpdateService
 let appUpdater: AppUpdateService
@@ -44,6 +46,12 @@ function createWindow() {
     }
   })
   mainWindow.once('ready-to-show', () => mainWindow?.show())
+  mainWindow.on('close', event => {
+    if (!isQuitting && service?.getSettings().minimizeToTray) {
+      event.preventDefault()
+      mainWindow?.hide()
+    }
+  })
   mainWindow.on('closed', () => { mainWindow = null })
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   mainWindow.webContents.on('will-navigate', (event, url) => {
@@ -57,12 +65,19 @@ function createWindow() {
 }
 
 const analyzeSchema = z.object({ url: z.string().trim().url().max(4096) })
-const enqueueSchema = z.object({ url: z.string().trim().url().max(4096), kind: z.enum(['video', 'audio']), formatId: z.string().min(1).max(100) })
+const enqueueSchema = z.object({
+  url: z.string().trim().url().max(4096),
+  kind: z.enum(['video', 'audio']),
+  formatId: z.string().min(1).max(100),
+  includeSubtitles: z.boolean().optional()
+})
+const enqueueBatchSchema = z.array(enqueueSchema).min(1).max(50)
 const settingsSchema = z.object({
   downloadDirectory: z.string().min(1).max(2048),
   maxConcurrent: z.number().int().min(1).max(4),
   defaultKind: z.enum(['video', 'audio']),
-  autoUpdateTools: z.boolean().default(true)
+  autoUpdateTools: z.boolean().default(true),
+  minimizeToTray: z.boolean().default(false)
 })
 
 function registerIpc() {
@@ -72,7 +87,9 @@ function registerIpc() {
   }
   ipcMain.handle('media:analyze', async (event, input) => { guard(event); return service.analyze(analyzeSchema.parse(input).url) })
   ipcMain.handle('download:enqueue', (event, input) => { guard(event); return service.enqueue(enqueueSchema.parse(input)) })
+  ipcMain.handle('download:enqueue-batch', (event, input) => { guard(event); return service.enqueueBatch(enqueueBatchSchema.parse(input)) })
   ipcMain.handle('download:cancel', (event, id) => { guard(event); service.cancel(z.string().uuid().parse(id)) })
+  ipcMain.handle('download:cancel-all', event => { guard(event); service.cancelAll() })
   ipcMain.handle('download:remove', (event, id) => { guard(event); service.removeTask(z.string().uuid().parse(id)) })
   ipcMain.handle('download:clear-history', event => { guard(event); service.clearHistory() })
   ipcMain.handle('download:tasks', event => { guard(event); return service.getTasks() })
@@ -120,6 +137,7 @@ if (!gotInstanceLock) {
 } else {
   app.on('second-instance', () => {
     if (!mainWindow || mainWindow.isDestroyed()) return
+    if (!mainWindow.isVisible()) mainWindow.show()
     if (mainWindow.isMinimized()) mainWindow.restore()
     mainWindow.focus()
   })
@@ -129,10 +147,62 @@ if (!gotInstanceLock) {
     Menu.setApplicationMenu(null)
     session.defaultSession.setPermissionRequestHandler((_, __, cb) => cb(false))
     session.defaultSession.setPermissionCheckHandler(() => false)
-    service = new DownloaderService(() => mainWindow)
+    const appIcon = resolveAppIcon()
+    service = new DownloaderService(
+      () => mainWindow,
+      task => {
+        if (!Notification.isSupported()) return
+        if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && mainWindow.isFocused()) return
+        const note = new Notification({
+          title: 'Download complete',
+          body: `${task.title} (${task.kind === 'audio' ? 'MP3' : 'MP4'})`,
+          icon: appIcon
+        })
+        note.on('click', () => {
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            if (!mainWindow.isVisible()) mainWindow.show()
+            if (mainWindow.isMinimized()) mainWindow.restore()
+            mainWindow.focus()
+          }
+          if (task.filePath) {
+            try {
+              const safePath = assertSafeRevealPath(task.filePath, service.getSettings().downloadDirectory, service.getKnownFilePaths())
+              shell.showItemInFolder(safePath)
+            } catch {}
+          }
+        })
+        note.show()
+      }
+    )
     updater = new ToolUpdateService(() => mainWindow, () => service.hasBusyProcesses())
     appUpdater = new AppUpdateService(() => mainWindow, () => service.hasBusyProcesses())
     registerIpc(); createWindow()
+
+    if (appIcon) {
+      tray = new Tray(appIcon.resize({ width: 16, height: 16 }))
+      tray.setToolTip('Downloader FSR')
+      const showApp = () => {
+        if (!mainWindow || mainWindow.isDestroyed()) createWindow()
+        else {
+          if (!mainWindow.isVisible()) mainWindow.show()
+          if (mainWindow.isMinimized()) mainWindow.restore()
+          mainWindow.focus()
+        }
+      }
+      tray.on('click', showApp)
+      tray.setContextMenu(Menu.buildFromTemplate([
+        { label: 'Open Downloader FSR', click: showApp },
+        {
+          label: 'Open downloads folder',
+          click: () => {
+            try { void shell.openPath(assertSafeDirectoryPath(service.getSettings().downloadDirectory)) } catch {}
+          }
+        },
+        { type: 'separator' },
+        { label: 'Quit', click: () => { isQuitting = true; app.quit() } }
+      ]))
+    }
+
     setTimeout(() => {
       const autoUpdate = service.getSettings().autoUpdateTools
       void updater.runStartupCheck(autoUpdate)
@@ -141,5 +211,10 @@ if (!gotInstanceLock) {
     app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow() })
   })
 }
-app.on('before-quit', () => { service?.shutdown() })
-app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit() })
+app.on('before-quit', () => {
+  isQuitting = true
+  service?.shutdown()
+  tray?.destroy()
+  tray = null
+})
+app.on('window-all-closed', () => { if (process.platform !== 'darwin' && !service?.getSettings().minimizeToTray) app.quit() })

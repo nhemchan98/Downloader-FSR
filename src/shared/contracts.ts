@@ -1,13 +1,31 @@
 export type MediaKind = 'video' | 'audio'
 export type DownloadStatus = 'queued' | 'analyzing' | 'downloading' | 'completed' | 'failed' | 'cancelled'
 export interface MediaFormat { formatId: string; ext: string; resolution: string; note: string; filesize?: number; hasAudio: boolean; hasVideo: boolean }
-export interface MediaInfo { id: string; title: string; thumbnail: string | null; duration: number | null; uploader: string | null; platform: string; formats: MediaFormat[] }
+export interface PlaylistEntry { url: string; title: string; duration: number | null }
+export interface MediaInfo {
+  id: string
+  title: string
+  thumbnail: string | null
+  duration: number | null
+  uploader: string | null
+  platform: string
+  formats: MediaFormat[]
+  hasSubtitles?: boolean
+  playlistItems?: PlaylistEntry[]
+}
 export interface DownloadTask {
   id: string; url: string; title: string; thumbnail: string | null; platform: string; kind: MediaKind; formatId: string;
+  includeSubtitles?: boolean;
   status: DownloadStatus; progress: number; speed: string; eta: string; downloadedBytes: number; totalBytes: number;
   filePath: string | null; error: string | null; createdAt: number
 }
-export interface AppSettings { downloadDirectory: string; maxConcurrent: number; defaultKind: MediaKind; autoUpdateTools: boolean }
+export interface AppSettings {
+  downloadDirectory: string
+  maxConcurrent: number
+  defaultKind: MediaKind
+  autoUpdateTools: boolean
+  minimizeToTray: boolean
+}
 export type ToolId = 'yt-dlp' | 'ffmpeg'
 export type ToolSource = 'userData' | 'bundled' | 'path' | 'missing'
 export type ToolUpdateState = 'idle' | 'checking' | 'up-to-date' | 'update-available' | 'updating' | 'updated' | 'error'
@@ -38,8 +56,10 @@ export interface AppUpdateInfo {
 }
 export interface AppApi {
   analyze(url: string): Promise<MediaInfo>
-  enqueue(input: { url: string; kind: MediaKind; formatId: string }): Promise<DownloadTask>
+  enqueue(input: { url: string; kind: MediaKind; formatId: string; includeSubtitles?: boolean }): Promise<DownloadTask>
+  enqueueBatch(inputs: Array<{ url: string; kind: MediaKind; formatId: string; includeSubtitles?: boolean }>): Promise<DownloadTask[]>
   cancel(taskId: string): Promise<void>
+  cancelAll(): Promise<void>
   removeTask(taskId: string): Promise<void>
   clearHistory(): Promise<void>
   getTasks(): Promise<DownloadTask[]>

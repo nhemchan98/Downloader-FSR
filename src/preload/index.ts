@@ -3,8 +3,10 @@ import type { AppApi, AppSettings, AppUpdateInfo, DownloadTask, MediaKind, ToolI
 
 const api: AppApi = {
   analyze: url => ipcRenderer.invoke('media:analyze', { url }),
-  enqueue: (input: { url: string; kind: MediaKind; formatId: string }) => ipcRenderer.invoke('download:enqueue', input),
+  enqueue: (input: { url: string; kind: MediaKind; formatId: string; includeSubtitles?: boolean }) => ipcRenderer.invoke('download:enqueue', input),
+  enqueueBatch: inputs => ipcRenderer.invoke('download:enqueue-batch', inputs),
   cancel: taskId => ipcRenderer.invoke('download:cancel', taskId),
+  cancelAll: () => ipcRenderer.invoke('download:cancel-all'),
   removeTask: taskId => ipcRenderer.invoke('download:remove', taskId),
   clearHistory: () => ipcRenderer.invoke('download:clear-history'),
   getTasks: () => ipcRenderer.invoke('download:tasks'),

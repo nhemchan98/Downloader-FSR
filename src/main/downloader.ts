@@ -6,7 +6,7 @@ import { extname, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type { Readable } from 'node:stream'
 import { z } from 'zod'
-import type { AppSettings, DownloadTask, MediaFormat, MediaInfo, MediaKind } from '../shared/contracts'
+import type { AppSettings, DownloadTask, MediaFormat, MediaInfo, MediaKind, PlaylistEntry } from '../shared/contracts'
 import { assertSafeDirectoryPath, isAllowedMediaUrl, sanitizeFilename } from './security'
 import { ToolUpdateService } from './updater'
 import { detectPlatform, friendlyYtDlpError, parseProgressLine, pickUniqueFilename, stripAnsi } from './yt-dlp-helpers'
@@ -16,14 +16,16 @@ const DEFAULT_SETTINGS: AppSettings = {
   downloadDirectory: join(homedir(), 'Downloads', 'Downloader FSR'),
   maxConcurrent: 2,
   defaultKind: 'video',
-  autoUpdateTools: true
+  autoUpdateTools: true,
+  minimizeToTray: false
 }
 
 const persistedSettingsSchema = z.object({
   downloadDirectory: z.string().min(1).max(2048).optional(),
   maxConcurrent: z.number().int().min(1).max(4).optional(),
   defaultKind: z.enum(['video', 'audio']).optional(),
-  autoUpdateTools: z.boolean().optional()
+  autoUpdateTools: z.boolean().optional(),
+  minimizeToTray: z.boolean().optional()
 })
 
 const persistedTaskSchema = z.object({
@@ -34,6 +36,7 @@ const persistedTaskSchema = z.object({
   platform: z.string(),
   kind: z.enum(['video', 'audio']),
   formatId: z.string(),
+  includeSubtitles: z.boolean().optional(),
   status: z.enum(['queued', 'analyzing', 'downloading', 'completed', 'failed', 'cancelled']),
   progress: z.number().min(0).max(100),
   speed: z.string(),
@@ -45,7 +48,7 @@ const persistedTaskSchema = z.object({
   createdAt: z.number()
 })
 
-type TaskInput = { url: string; kind: MediaKind; formatId: string }
+type TaskInput = { url: string; kind: MediaKind; formatId: string; includeSubtitles?: boolean }
 type SpawnedProcess = ChildProcessByStdio<null, Readable, Readable>
 type RuntimeTask = { task: DownloadTask; child?: SpawnedProcess; cancelled?: boolean }
 
@@ -61,7 +64,10 @@ export class DownloaderService {
   private historyPath = join(app.getPath('userData'), 'history.json')
   private history: DownloadTask[] = []
 
-  constructor(private getWindow: () => BrowserWindow | null) {
+  constructor(
+    private getWindow: () => BrowserWindow | null,
+    private onDownloadComplete?: (task: DownloadTask) => void
+  ) {
     this.loadState()
     try {
       this.settings.downloadDirectory = assertSafeDirectoryPath(this.settings.downloadDirectory)
@@ -82,7 +88,8 @@ export class DownloaderService {
           downloadDirectory: dir,
           maxConcurrent: parsed.data.maxConcurrent ?? DEFAULT_SETTINGS.maxConcurrent,
           defaultKind: parsed.data.defaultKind ?? DEFAULT_SETTINGS.defaultKind,
-          autoUpdateTools: parsed.data.autoUpdateTools ?? DEFAULT_SETTINGS.autoUpdateTools
+          autoUpdateTools: parsed.data.autoUpdateTools ?? DEFAULT_SETTINGS.autoUpdateTools,
+          minimizeToTray: parsed.data.minimizeToTray ?? DEFAULT_SETTINGS.minimizeToTray
         }
       }
     } catch {
@@ -131,7 +138,8 @@ export class DownloaderService {
       downloadDirectory: safeDir,
       maxConcurrent: Math.min(4, Math.max(1, Math.floor(next.maxConcurrent))),
       defaultKind: next.defaultKind,
-      autoUpdateTools: Boolean(next.autoUpdateTools)
+      autoUpdateTools: Boolean(next.autoUpdateTools),
+      minimizeToTray: Boolean(next.minimizeToTray)
     }
     this.persist()
     this.pump()
@@ -219,20 +227,56 @@ export class DownloaderService {
   }
 
   async analyze(rawUrl: string, onChild?: (child: SpawnedProcess) => void): Promise<MediaInfo> {
-    const url = isAllowedMediaUrl(rawUrl).toString()
+    const parsedUrl = isAllowedMediaUrl(rawUrl)
+    const url = parsedUrl.toString()
+    const isPlaylistUrl = parsedUrl.pathname === '/playlist' && parsedUrl.searchParams.has('list')
     this.activeAnalyses++
     let result: string
     try {
-      result = await this.runJson(
-        this.ytDlpBinary(),
-        ['--ignore-config', '--color', 'no_color', '--dump-single-json', '--no-warnings', '--no-playlist', '--skip-download', '--', url],
-        90_000,
-        onChild
-      )
+      const args = isPlaylistUrl
+        ? ['--ignore-config', '--color', 'no_color', '--dump-single-json', '--flat-playlist', '--playlist-end', '50', '--no-warnings', '--skip-download', '--', url]
+        : ['--ignore-config', '--color', 'no_color', '--dump-single-json', '--no-warnings', '--no-playlist', '--skip-download', '--', url]
+      result = await this.runJson(this.ytDlpBinary(), args, 90_000, onChild)
     } finally {
       this.activeAnalyses = Math.max(0, this.activeAnalyses - 1)
     }
     const data = JSON.parse(result)
+
+    if (data._type === 'playlist' && Array.isArray(data.entries)) {
+      const playlistItems: PlaylistEntry[] = []
+      for (const entry of data.entries) {
+        if (!entry || typeof entry !== 'object') continue
+        const rawEntryUrl = typeof entry.webpage_url === 'string'
+          ? entry.webpage_url
+          : typeof entry.url === 'string' && entry.url.startsWith('https://')
+            ? entry.url
+            : typeof entry.id === 'string'
+              ? `https://www.youtube.com/watch?v=${entry.id}`
+              : ''
+        if (!rawEntryUrl) continue
+        try {
+          const safeEntryUrl = isAllowedMediaUrl(rawEntryUrl).toString()
+          playlistItems.push({
+            url: safeEntryUrl,
+            title: String(entry.title ?? 'Untitled video'),
+            duration: typeof entry.duration === 'number' ? entry.duration : null
+          })
+        } catch {
+          // skip unsupported entry URL
+        }
+      }
+      return {
+        id: String(data.id ?? randomUUID()),
+        title: String(data.title ?? 'Playlist'),
+        thumbnail: typeof data.thumbnail === 'string' && data.thumbnail.startsWith('https://') ? data.thumbnail : null,
+        duration: null,
+        uploader: data.uploader ?? data.channel ?? null,
+        platform: detectPlatform(url),
+        formats: [],
+        playlistItems
+      }
+    }
+
     const formats: MediaFormat[] = (data.formats ?? [])
       .filter((f: any) => (f.vcodec !== 'none' || f.acodec !== 'none') && f.ext !== 'mhtml' && f.protocol !== 'mhtml')
       .slice(-80)
@@ -250,6 +294,11 @@ export class DownloaderService {
         hasVideo: f.vcodec !== 'none'
       }))
 
+    const hasSubtitles = Boolean(
+      (data.subtitles && typeof data.subtitles === 'object' && Object.keys(data.subtitles).length > 0) ||
+      (data.automatic_captions && typeof data.automatic_captions === 'object' && Object.keys(data.automatic_captions).length > 0)
+    )
+
     return {
       id: String(data.id ?? randomUUID()),
       title: String(data.title ?? 'Untitled media'),
@@ -257,7 +306,8 @@ export class DownloaderService {
       duration: typeof data.duration === 'number' ? data.duration : null,
       uploader: data.uploader ?? data.channel ?? null,
       platform: detectPlatform(url),
-      formats
+      formats,
+      hasSubtitles
     }
   }
 
@@ -275,6 +325,7 @@ export class DownloaderService {
       platform: detectPlatform(url),
       kind: input.kind,
       formatId,
+      includeSubtitles: Boolean(input.includeSubtitles && input.kind === 'video'),
       status: 'queued',
       progress: 0,
       speed: '',
@@ -290,6 +341,12 @@ export class DownloaderService {
     this.emit(task)
     this.pump()
     return { ...task }
+  }
+
+  enqueueBatch(inputs: TaskInput[]): DownloadTask[] {
+    if (!inputs.length) throw new Error('No links provided.')
+    if (inputs.length > 50) throw new Error('You can queue at most 50 links at once.')
+    return inputs.map(item => this.enqueue(item))
   }
 
   cancel(id: string) {
@@ -314,6 +371,13 @@ export class DownloaderService {
       this.recordHistory(runtime.task)
       this.tasks.delete(id)
       this.persist()
+    }
+  }
+
+  cancelAll() {
+    this.queue = []
+    for (const id of [...this.tasks.keys()]) {
+      this.cancel(id)
     }
   }
 
@@ -381,7 +445,12 @@ export class DownloaderService {
       const ffmpegPath = this.findBundledBinary('ffmpeg.exe')
       if (ffmpegPath) args.push('--ffmpeg-location', ffmpegPath)
       if (task.kind === 'audio') args.push('-x', '--audio-format', 'mp3', '--audio-quality', '0')
-      else args.push('-f', task.formatId === 'best' ? 'bestvideo*+bestaudio/best' : task.formatId, '--merge-output-format', 'mp4')
+      else {
+        args.push('-f', task.formatId === 'best' ? 'bestvideo*+bestaudio/best' : task.formatId, '--merge-output-format', 'mp4')
+        if (task.includeSubtitles) {
+          args.push('--write-subs', '--write-auto-subs', '--sub-langs', 'en.*,km', '--convert-subs', 'srt')
+        }
+      }
       args.push('--', task.url)
 
       task.status = 'downloading'
@@ -435,6 +504,15 @@ export class DownloaderService {
         const tempFullPath = join(downloadDir, candidate)
         const cleanName = pickUniqueFilename(safeTitle, extname(candidate), files)
         const cleanFullPath = join(downloadDir, cleanName)
+        const cleanBase = cleanName.slice(0, cleanName.length - extname(cleanName).length)
+
+        // Rename any paired subtitle files (.srt) alongside the clean media filename
+        for (const f of finishedFiles) {
+          if (!f.startsWith(filePrefix) || f === candidate || !/\.srt$/i.test(f)) continue
+          const suffix = f.slice(filePrefix.length)
+          await fs.rename(join(downloadDir, f), join(downloadDir, `${cleanBase}${suffix}`)).catch(() => {})
+        }
+
         try {
           await fs.rename(tempFullPath, cleanFullPath)
           return cleanFullPath
@@ -444,6 +522,7 @@ export class DownloaderService {
       })
       this.recordHistory(task)
       this.persist()
+      this.onDownloadComplete?.({ ...task })
     } catch (error) {
       if (!runtime.cancelled) {
         task.status = 'failed'

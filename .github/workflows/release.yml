@@ -1,0 +1,70 @@
+name: Build & Release Windows Installer
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release-win:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run typecheck and unit tests
+        run: |
+          npm run typecheck
+          npm test
+
+      - name: Download & verify official yt-dlp.exe and ffmpeg.exe
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path "resources/bin" | Out-Null
+
+          # 1. yt-dlp.exe + SHA2-256SUMS verification
+          $ytRelease = Invoke-RestMethod -Uri "https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest" -Headers @{ "User-Agent" = "Downloader-FSR-CI" }
+          $ytExeUrl = ($ytRelease.assets | Where-Object { $_.name -eq "yt-dlp.exe" } | Select-Object -First 1).browser_download_url
+          $ytSumUrl = ($ytRelease.assets | Where-Object { $_.name -eq "SHA2-256SUMS" -or $_.name -eq "SHA256SUMS" } | Select-Object -First 1).browser_download_url
+          Invoke-WebRequest -Uri $ytExeUrl -OutFile "resources/bin/yt-dlp.exe"
+          $sumsText = (Invoke-WebRequest -Uri $ytSumUrl -UseBasicParsing).Content
+          $expectedYt = ($sumsText -split "`n" | Where-Object { $_ -match "\s+\*?yt-dlp\.exe\s*$" } | Select-Object -First 1) -split "\s+" | Select-Object -First 1
+          $actualYt = (Get-FileHash "resources/bin/yt-dlp.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualYt -ne $expectedYt.Trim().ToLowerInvariant()) { throw "yt-dlp.exe SHA-256 mismatch!" }
+
+          # 2. ffmpeg.exe from GyanD/codexffmpeg + SHA-256 digest verification
+          $ffRelease = Invoke-RestMethod -Uri "https://api.github.com/repos/GyanD/codexffmpeg/releases/latest" -Headers @{ "User-Agent" = "Downloader-FSR-CI" }
+          $ffAsset = $ffRelease.assets | Where-Object { $_.name -match "^ffmpeg-.*-essentials_build\.zip$" } | Select-Object -First 1
+          $ffZip = "$env:TEMP\ffmpeg-essentials.zip"
+          Invoke-WebRequest -Uri $ffAsset.browser_download_url -OutFile $ffZip
+          if ($ffAsset.digest -match "^sha256:([a-fA-F0-9]{64})$") {
+            $expectedFf = $Matches[1].ToLowerInvariant()
+            $actualFf = (Get-FileHash $ffZip -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($actualFf -ne $expectedFf) { throw "FFmpeg ZIP SHA-256 mismatch!" }
+          }
+          $extractDir = "$env:TEMP\ffmpeg-extract"
+          Expand-Archive -Path $ffZip -DestinationPath $extractDir -Force
+          $ffmpegExe = Get-ChildItem -Path $extractDir -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1
+          if (-not $ffmpegExe) { throw "ffmpeg.exe not found in archive!" }
+          Copy-Item -LiteralPath $ffmpegExe.FullName -Destination "resources/bin/ffmpeg.exe" -Force
+
+      - name: Build and publish Windows NSIS installer
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          npm run build
+          npx electron-builder --win nsis --publish always
