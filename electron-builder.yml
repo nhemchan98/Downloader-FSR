@@ -1,0 +1,33 @@
+appId: com.downloaderfsr.desktop
+productName: Downloader FSR
+directories:
+  output: release
+  buildResources: build
+files:
+  - out/**/*
+  - package.json
+extraResources:
+  - from: resources/bin
+    to: bin
+    filter:
+      - '*.exe'
+      - '*.dll'
+      - 'README.md'
+  - from: resources/assets/icons
+    to: icons
+    filter:
+      - '*.png'
+win:
+  icon: resources/assets/icons/Downloader FSR.png
+  target:
+    - target: nsis
+      arch: [x64]
+  artifactName: Downloader-FSR-Setup-${version}.${ext}
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Downloader FSR
+  deleteAppDataOnUninstall: false

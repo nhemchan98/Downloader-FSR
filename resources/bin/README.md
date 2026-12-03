@@ -1,0 +1,1 @@
+Place trusted Windows builds of `yt-dlp.exe` and `ffmpeg.exe` in this folder before packaging. The app also checks PATH. Do not download binaries from untrusted mirrors. See README.md in the project root for official sources and licensing notes.
