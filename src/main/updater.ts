@@ -463,7 +463,13 @@ export class ToolUpdateService {
         throw new Error(`Blocked untrusted update URL: ${currentUrl}`)
       }
       const controller = new AbortController()
-      const timer = setTimeout(() => controller.abort(), timeoutMs)
+      const stallTimeoutMs = Math.min(timeoutMs, 60_000)
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const resetTimer = (ms: number) => {
+        if (timer) clearTimeout(timer)
+        timer = setTimeout(() => controller.abort(), ms)
+      }
+      resetTimer(stallTimeoutMs)
       try {
         const res = await fetch(currentUrl, {
           method: 'GET',
@@ -501,6 +507,7 @@ export class ToolUpdateService {
         const chunks: Buffer[] = []
         let total = 0
         while (true) {
+          resetTimer(stallTimeoutMs)
           const { done, value } = await reader.read()
           if (done) break
           if (value) {
@@ -515,13 +522,16 @@ export class ToolUpdateService {
         }
         return Buffer.concat(chunks, total)
       } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') {
+          throw new Error('Download timed out due to a stalled connection. Please retry.')
+        }
         if (err instanceof Error && err.message === 'fetch failed') {
           const causeCode = (err as { cause?: { code?: string } }).cause?.code
           throw new Error(causeCode ? `Network error (${causeCode}).` : 'Network connection failed.')
         }
         throw err
       } finally {
-        clearTimeout(timer)
+        if (timer) clearTimeout(timer)
       }
     }
     throw new Error('Too many redirects while contacting official update server.')
