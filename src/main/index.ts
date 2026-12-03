@@ -130,6 +130,12 @@ function registerIpc() {
     const openError = await shell.openPath(dir)
     if (openError) throw new Error(openError)
   })
+  ipcMain.handle('support:open', async (event, target) => {
+    guard(event)
+    const parsed = z.enum(['facebook', 'telegram']).parse(target)
+    const url = parsed === 'facebook' ? 'https://web.facebook.com/nhemchan88' : 'https://t.me/nhemchan'
+    await shell.openExternal(url)
+  })
   ipcMain.handle('file:reveal', async (event, filePath) => {
     guard(event)
     const parsedPath = z.string().min(1).max(4096).parse(filePath)

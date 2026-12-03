@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type { AppApi, AppSettings, AppUpdateInfo, DownloadTask, MediaKind, ToolId, ToolUpdateSnapshot } from '../shared/contracts'
+import type { AppApi, AppSettings, AppUpdateInfo, DownloadTask, MediaKind, SupportLinkTarget, ToolId, ToolUpdateSnapshot } from '../shared/contracts'
 
 const api: AppApi = {
   analyze: url => ipcRenderer.invoke('media:analyze', { url }),
@@ -19,6 +19,7 @@ const api: AppApi = {
   chooseDirectory: () => ipcRenderer.invoke('dialog:choose-directory'),
   saveSettings: (settings: AppSettings) => ipcRenderer.invoke('settings:save', settings),
   openDownloads: () => ipcRenderer.invoke('downloads:open'),
+  openSupportLink: (target: SupportLinkTarget) => ipcRenderer.invoke('support:open', target),
   openFile: filePath => ipcRenderer.invoke('file:open', filePath),
   revealFile: filePath => ipcRenderer.invoke('file:reveal', filePath),
   getToolStatus: () => ipcRenderer.invoke('tools:status'),

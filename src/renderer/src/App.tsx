@@ -1,11 +1,11 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   Bell, Check, ChevronDown, CircleHelp, ClipboardPaste, Cpu, Download, ExternalLink,
-  FileAudio, FileVideo, FolderOpen, Gauge, History, Home, Link2, ListPlus, LoaderCircle, Monitor, Moon, Music2,
-  PanelLeftClose, PanelLeftOpen, Pause, Play, Plus, RefreshCw, RotateCcw, Search, Settings2, ShieldCheck,
+  FileAudio, FileVideo, FolderOpen, Gauge, History, Home, Link2, ListPlus, LoaderCircle, MessageCircle, Monitor, Moon, Music2,
+  PanelLeftClose, PanelLeftOpen, Pause, Play, Plus, RefreshCw, RotateCcw, Search, Send, Settings2, ShieldCheck,
   SlidersHorizontal, Sun, Trash2, Video, X
 } from 'lucide-react'
-import type { AppSettings, AppUpdateInfo, DownloadTask, MediaFormat, MediaInfo, MediaKind, ToolId, ToolSource, ToolUpdateSnapshot } from '../../shared/contracts'
+import type { AppSettings, AppUpdateInfo, DownloadTask, MediaFormat, MediaInfo, MediaKind, SupportLinkTarget, ToolId, ToolSource, ToolUpdateSnapshot } from '../../shared/contracts'
 import { ConfirmDialog } from './components/ConfirmDialog'
 import { TaskList } from './components/TaskList'
 import { formatVersionNotice, translations, type Lang } from './i18n'
@@ -486,6 +486,12 @@ export default function App() {
     setError('')
     try { await window.fsr.openDownloads() }
     catch (e) { setError(e instanceof Error ? e.message : 'Could not open downloads folder.') }
+  }
+
+  async function openSupport(target: SupportLinkTarget) {
+    setError('')
+    try { await window.fsr.openSupportLink(target) }
+    catch (e) { setError(e instanceof Error ? e.message : 'Could not open link.') }
   }
 
   async function checkForToolUpdates() {
@@ -1295,9 +1301,35 @@ export default function App() {
                       </div>
                     </div>
                   </div>
+                  <div className="settings-divider" />
+                  <div className="settings-section">
+                    <div className="settings-icon"><MessageCircle size={18} strokeWidth={1.8} /></div>
+                    <div className="settings-copy">
+                      <h3>{t.contactSupport}</h3>
+                      <p>{t.contactSupportSub}</p>
+                      <div className="support-grid">
+                        <button type="button" className="support-card" onClick={() => void openSupport('facebook')}>
+                          <div className="support-card-icon"><MessageCircle size={17} strokeWidth={1.8} /></div>
+                          <div className="support-card-text">
+                            <strong>{t.facebookPage}</strong>
+                            <span>nhemchan88</span>
+                          </div>
+                          <ExternalLink size={15} strokeWidth={1.8} className="support-arrow" />
+                        </button>
+                        <button type="button" className="support-card" onClick={() => void openSupport('telegram')}>
+                          <div className="support-card-icon"><Send size={17} strokeWidth={1.8} /></div>
+                          <div className="support-card-text">
+                            <strong>{t.telegramContact}</strong>
+                            <span>@nhemchan</span>
+                          </div>
+                          <ExternalLink size={15} strokeWidth={1.8} className="support-arrow" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
                   <div className="settings-footer">
                     <div className="settings-note">
-                      <ShieldCheck size={16} strokeWidth={1.8} /> {t.storedLocally}
+                      <ShieldCheck size={16} strokeWidth={1.8} /> {t.storedLocally} · {t.creditsLabel}
                     </div>
                     <button className="primary-button" onClick={() => void saveSettings()} disabled={saving}>
                       {saving ? <LoaderCircle className="spin" size={16} strokeWidth={1.8} /> : <Check size={16} strokeWidth={1.8} />}
@@ -1328,6 +1360,7 @@ export default function App() {
               <li><strong>Supported links:</strong> HTTPS links from YouTube, Facebook, and TikTok (including playlists).</li>
               <li><strong>Fast workflow:</strong> Click <em>Paste</em> (or press <code>Enter</code>) to analyze a link, choose Video or MP3, then click <em>Download</em>.</li>
               <li><strong>Engines:</strong> Powered locally by <code>yt-dlp</code> and <code>FFmpeg</code> with SHA-256 verified updates.</li>
+              <li><strong>Credits:</strong> Created by <strong>Nhem Chan</strong> (<code>github.com/nhemchan98/Downloader-FSR</code>) · Built with Electron, React &amp; Lucide.</li>
             </ul>
             <div className="modal-footer">
               <button className="secondary-button" onClick={() => void openDownloadsFolder()}>

@@ -1,9 +1,9 @@
 {
   "name": "downloader-fsr",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "private": true,
   "description": "Downloader FSR - desktop video and audio downloader",
-  "author": "Downloader FSR",
+  "author": "Nhem Chan",
   "main": "out/main/index.js",
   "scripts": {
     "dev": "electron-vite dev",

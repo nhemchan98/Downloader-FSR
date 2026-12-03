@@ -1,4 +1,5 @@
 export type MediaKind = 'video' | 'audio'
+export type SupportLinkTarget = 'facebook' | 'telegram'
 export type DownloadStatus = 'queued' | 'analyzing' | 'downloading' | 'paused' | 'completed' | 'failed' | 'cancelled'
 export interface MediaFormat { formatId: string; ext: string; resolution: string; note: string; filesize?: number; hasAudio: boolean; hasVideo: boolean }
 export interface PlaylistEntry { url: string; title: string; duration: number | null }
@@ -74,6 +75,7 @@ export interface AppApi {
   chooseDirectory(): Promise<string | null>
   saveSettings(settings: AppSettings): Promise<AppSettings>
   openDownloads(): Promise<void>
+  openSupportLink(target: SupportLinkTarget): Promise<void>
   openFile(filePath: string): Promise<void>
   revealFile(filePath: string): Promise<void>
   getToolStatus(): Promise<ToolUpdateSnapshot>
