@@ -244,9 +244,22 @@ export class ToolUpdateService {
       this.recomputeAvailability(info)
       info.status = info.updateAvailable ? 'update-available' : 'up-to-date'
       info.error = null
-    } catch (error) {
-      info.status = 'error'
-      info.error = error instanceof Error ? error.message : 'Failed to check yt-dlp updates.'
+    } catch (apiError) {
+      try {
+        const version = await this.resolveLatestTagFromRedirect('https://github.com/yt-dlp/yt-dlp/releases/latest', 'yt-dlp')
+        this.remoteYtDlp = {
+          version,
+          exeUrl: `${YT_DLP_LATEST_BASE}/yt-dlp.exe`,
+          sumsUrl: `${YT_DLP_LATEST_BASE}/SHA2-256SUMS`
+        }
+        info.latestVersion = version
+        this.recomputeAvailability(info)
+        info.status = info.updateAvailable ? 'update-available' : 'up-to-date'
+        info.error = null
+      } catch {
+        info.status = 'error'
+        info.error = apiError instanceof Error ? apiError.message : 'Failed to check yt-dlp updates.'
+      }
     }
   }
 
@@ -288,20 +301,54 @@ export class ToolUpdateService {
       info.error = null
     } catch {
       try {
-        const raw = await this.fetchBuffer(FFMPEG_VERSION_URL, 'ffmpeg', {}, MAX_META_BYTES, 15_000)
-        const version = raw.toString('utf8').trim()
-        if (!/^\d+(?:\.\d+){1,3}$/.test(version)) {
-          throw new Error('Unexpected version format from gyan.dev.')
+        const version = await this.resolveLatestTagFromRedirect('https://github.com/GyanD/codexffmpeg/releases/latest', 'ffmpeg')
+        if (!/^\d+(?:\.\d+){1,3}$/.test(version)) throw new Error('Unexpected FFmpeg release tag.')
+        this.remoteFfmpeg = {
+          version,
+          zipUrl: `https://github.com/GyanD/codexffmpeg/releases/download/${version}/ffmpeg-${version}-essentials_build.zip`,
+          sha256: null
         }
-        this.remoteFfmpeg = { version, zipUrl: FFMPEG_ZIP_URL, sha256: null }
         info.latestVersion = version
         this.recomputeAvailability(info)
         info.status = info.updateAvailable ? 'update-available' : 'up-to-date'
         info.error = null
-      } catch (error) {
-        info.status = 'error'
-        info.error = error instanceof Error ? error.message : 'Failed to check FFmpeg updates.'
+      } catch {
+        try {
+          const raw = await this.fetchBuffer(FFMPEG_VERSION_URL, 'ffmpeg', {}, MAX_META_BYTES, 15_000)
+          const version = raw.toString('utf8').trim()
+          if (!/^\d+(?:\.\d+){1,3}$/.test(version)) {
+            throw new Error('Unexpected version format from gyan.dev.')
+          }
+          this.remoteFfmpeg = { version, zipUrl: FFMPEG_ZIP_URL, sha256: null }
+          info.latestVersion = version
+          this.recomputeAvailability(info)
+          info.status = info.updateAvailable ? 'update-available' : 'up-to-date'
+          info.error = null
+        } catch (error) {
+          info.status = 'error'
+          info.error = error instanceof Error ? error.message : 'Failed to check FFmpeg updates.'
+        }
       }
+    }
+  }
+
+  private async resolveLatestTagFromRedirect(latestUrl: string, tool: ToolId): Promise<string> {
+    if (!isAllowedUpdateUrl(latestUrl, tool)) throw new Error('Untrusted release URL.')
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 12_000)
+    try {
+      const res = await fetch(latestUrl, {
+        method: 'HEAD',
+        redirect: 'manual',
+        signal: controller.signal,
+        headers: { 'User-Agent': 'Downloader-FSR-Updater' }
+      })
+      const location = res.headers.get('location') ?? ''
+      const match = location.match(/\/releases\/tag\/v?([A-Za-z0-9._-]+)$/i)
+      if (!match) throw new Error('Could not resolve latest release tag.')
+      return match[1]
+    } finally {
+      clearTimeout(timer)
     }
   }
 
