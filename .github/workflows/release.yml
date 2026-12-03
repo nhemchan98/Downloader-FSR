@@ -32,22 +32,31 @@ jobs:
 
       - name: Download & verify official yt-dlp.exe and ffmpeg.exe
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Force -Path "resources/bin" | Out-Null
+          $apiHeaders = @{
+            "User-Agent" = "Downloader-FSR-CI"
+            "Authorization" = "Bearer $env:GH_TOKEN"
+          }
 
           # 1. yt-dlp.exe + SHA2-256SUMS verification
-          $ytRelease = Invoke-RestMethod -Uri "https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest" -Headers @{ "User-Agent" = "Downloader-FSR-CI" }
+          $ytRelease = Invoke-RestMethod -Uri "https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest" -Headers $apiHeaders
           $ytExeUrl = ($ytRelease.assets | Where-Object { $_.name -eq "yt-dlp.exe" } | Select-Object -First 1).browser_download_url
           $ytSumUrl = ($ytRelease.assets | Where-Object { $_.name -eq "SHA2-256SUMS" -or $_.name -eq "SHA256SUMS" } | Select-Object -First 1).browser_download_url
           Invoke-WebRequest -Uri $ytExeUrl -OutFile "resources/bin/yt-dlp.exe"
-          $sumsText = (Invoke-WebRequest -Uri $ytSumUrl -UseBasicParsing).Content
-          $expectedYt = ($sumsText -split "`n" | Where-Object { $_ -match "\s+\*?yt-dlp\.exe\s*$" } | Select-Object -First 1) -split "\s+" | Select-Object -First 1
+          $sumsFile = "$env:TEMP\yt-dlp-sums.txt"
+          Invoke-WebRequest -Uri $ytSumUrl -OutFile $sumsFile
+          $ytLine = Get-Content -Path $sumsFile | Where-Object { $_ -match "\s+\*?yt-dlp\.exe\s*$" } | Select-Object -First 1
+          if (-not $ytLine) { throw "yt-dlp.exe entry not found in checksum file!" }
+          $expectedYt = ($ytLine.Trim() -split "\s+")[0].ToLowerInvariant()
           $actualYt = (Get-FileHash "resources/bin/yt-dlp.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($actualYt -ne $expectedYt.Trim().ToLowerInvariant()) { throw "yt-dlp.exe SHA-256 mismatch!" }
+          if ($actualYt -ne $expectedYt) { throw "yt-dlp.exe SHA-256 mismatch! Expected $expectedYt, got $actualYt" }
 
           # 2. ffmpeg.exe from GyanD/codexffmpeg + SHA-256 digest verification
-          $ffRelease = Invoke-RestMethod -Uri "https://api.github.com/repos/GyanD/codexffmpeg/releases/latest" -Headers @{ "User-Agent" = "Downloader-FSR-CI" }
+          $ffRelease = Invoke-RestMethod -Uri "https://api.github.com/repos/GyanD/codexffmpeg/releases/latest" -Headers $apiHeaders
           $ffAsset = $ffRelease.assets | Where-Object { $_.name -match "^ffmpeg-.*-essentials_build\.zip$" } | Select-Object -First 1
           $ffZip = "$env:TEMP\ffmpeg-essentials.zip"
           Invoke-WebRequest -Uri $ffAsset.browser_download_url -OutFile $ffZip
