@@ -380,14 +380,6 @@ export default function App() {
 
         <div className="sidebar-spacer" />
 
-        <div className="sidebar-card">
-          <div className="side-card-head">
-            <ShieldCheck size={15} />
-            <span>Local &amp; Private</span>
-          </div>
-          <p>Files save directly to your PC. No sign-in or cloud upload.</p>
-        </div>
-
         <button className="sidebar-folder-btn" onClick={() => void openDownloadsFolder()}>
           <FolderOpen size={15} />
           <span>Open downloads</span>
