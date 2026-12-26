@@ -13,13 +13,15 @@ import { detectPlatform, friendlyYtDlpError, parseProgressLine, pickUniqueFilena
 
 const MAX_HISTORY = 300
 const DEFAULT_SETTINGS: AppSettings = {
-  downloadDirectory: join(homedir(), 'Downloads', 'Downloader FSR'),
+  downloadDirectory: join(homedir(), 'Downloads', 'Downloader'),
   maxConcurrent: 2,
   defaultKind: 'video',
   autoUpdateTools: true,
   minimizeToTray: false,
   notificationsEnabled: true,
-  launchAtStartup: false
+  launchAtStartup: false,
+  cookiesBrowser: 'none',
+  speedLimit: ''
 }
 
 const persistedSettingsSchema = z.object({
@@ -29,7 +31,9 @@ const persistedSettingsSchema = z.object({
   autoUpdateTools: z.boolean().optional(),
   minimizeToTray: z.boolean().optional(),
   notificationsEnabled: z.boolean().optional(),
-  launchAtStartup: z.boolean().optional()
+  launchAtStartup: z.boolean().optional(),
+  cookiesBrowser: z.enum(['none', 'chrome', 'edge', 'brave', 'firefox']).optional(),
+  speedLimit: z.enum(['', '1M', '2M', '5M', '10M']).optional()
 })
 
 const persistedTaskSchema = z.object({
@@ -241,9 +245,12 @@ export class DownloaderService {
     this.activeAnalyses++
     let result: string
     try {
+      const cookieArgs = this.settings.cookiesBrowser && this.settings.cookiesBrowser !== 'none'
+        ? ['--cookies-from-browser', this.settings.cookiesBrowser]
+        : []
       const args = isPlaylistUrl
-        ? ['--ignore-config', '--color', 'no_color', '--dump-single-json', '--flat-playlist', '--playlist-end', '50', '--no-warnings', '--skip-download', '--', url]
-        : ['--ignore-config', '--color', 'no_color', '--dump-single-json', '--no-warnings', '--no-playlist', '--skip-download', '--', url]
+        ? ['--ignore-config', '--color', 'no_color', '--dump-single-json', '--flat-playlist', '--playlist-end', '50', '--no-warnings', '--skip-download', ...cookieArgs, '--', url]
+        : ['--ignore-config', '--color', 'no_color', '--dump-single-json', '--no-warnings', '--no-playlist', '--skip-download', ...cookieArgs, '--', url]
       result = await this.runJson(this.ytDlpBinary(), args, 90_000, onChild)
     } finally {
       this.activeAnalyses = Math.max(0, this.activeAnalyses - 1)
@@ -287,7 +294,7 @@ export class DownloaderService {
 
     const formats: MediaFormat[] = (data.formats ?? [])
       .filter((f: any) => (f.vcodec !== 'none' || f.acodec !== 'none') && f.ext !== 'mhtml' && f.protocol !== 'mhtml')
-      .slice(-80)
+      .slice(-150)
       .map((f: any) => ({
         formatId: String(f.format_id),
         ext: String(f.ext ?? 'unknown'),
@@ -409,7 +416,7 @@ export class DownloaderService {
 
   resume(id: string) {
     const runtime = this.tasks.get(id)
-    if (runtime && runtime.task.status === 'paused') {
+    if (runtime && (runtime.task.status === 'paused' || runtime.task.status === 'failed')) {
       runtime.paused = false
       runtime.cancelled = false
       runtime.task.status = 'queued'
@@ -419,7 +426,7 @@ export class DownloaderService {
       this.pump()
       return
     }
-    const fromHistory = this.history.find(item => item.id === id && item.status === 'paused')
+    const fromHistory = this.history.find(item => item.id === id && (item.status === 'paused' || item.status === 'failed'))
     if (fromHistory) {
       const resumed: DownloadTask = { ...fromHistory, status: 'queued', error: null }
       this.history = this.history.filter(item => item.id !== id)
@@ -508,6 +515,10 @@ export class DownloaderService {
         '--color', 'no_color',
         '--no-warnings',
         '--no-playlist',
+        '--continue',
+        '--concurrent-fragments', '4',
+        '--retries', '3',
+        '--fragment-retries', '3',
         '--newline',
         '--progress',
         '--progress-template', 'download:FSR_PROGRESS:%(progress)j',
@@ -515,9 +526,20 @@ export class DownloaderService {
       ]
       const ffmpegPath = this.findBundledBinary('ffmpeg.exe')
       if (ffmpegPath) args.push('--ffmpeg-location', ffmpegPath)
+      if (this.settings.cookiesBrowser && this.settings.cookiesBrowser !== 'none') {
+        args.push('--cookies-from-browser', this.settings.cookiesBrowser)
+      }
+      if (this.settings.speedLimit) {
+        args.push('--limit-rate', this.settings.speedLimit)
+      }
       if (task.kind === 'audio') args.push('-x', '--audio-format', 'mp3', '--audio-quality', '0')
       else {
-        args.push('-f', task.formatId === 'best' ? 'bestvideo*+bestaudio/best' : task.formatId, '--merge-output-format', 'mp4')
+        const formatSelector = task.formatId === 'best'
+          ? 'bestvideo[ext=mp4][protocol=https]+bestaudio[ext=m4a][protocol=https]/bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio[ext=m4a]/bestvideo+bestaudio/best'
+          : task.formatId.endsWith('+bestaudio/best')
+            ? `${task.formatId.slice(0, -'+bestaudio/best'.length)}+bestaudio[ext=m4a]/${task.formatId}`
+            : task.formatId
+        args.push('-f', formatSelector, '--merge-output-format', 'mp4')
         if (task.includeSubtitles) {
           args.push('--write-subs', '--write-auto-subs', '--sub-langs', 'en.*,km', '--convert-subs', 'srt')
         }

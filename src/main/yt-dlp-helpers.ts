@@ -27,7 +27,19 @@ export function detectPlatform(url: string): string {
   const host = new URL(url).hostname.toLowerCase()
   if (/youtube|youtu\.be/.test(host)) return 'YouTube'
   if (/tiktok/.test(host)) return 'TikTok'
-  return 'Facebook'
+  if (/douyin/.test(host)) return 'Douyin'
+  if (/instagram|instagr\.am/.test(host)) return 'Instagram'
+  if (/threads\./.test(host)) return 'Threads'
+  if (/(^|\.)(x|twitter)\.com$/.test(host)) return 'X'
+  if (/vimeo\.com/.test(host)) return 'Vimeo'
+  if (/twitch\.tv/.test(host)) return 'Twitch'
+  if (/bilibili|b23\.tv/.test(host)) return 'Bilibili'
+  if (/soundcloud\.com/.test(host)) return 'SoundCloud'
+  if (/reddit|redd\.it/.test(host)) return 'Reddit'
+  if (/pinterest|pin\.it/.test(host)) return 'Pinterest'
+  if (/dailymotion|dai\.ly/.test(host)) return 'Dailymotion'
+  if (/facebook|fb\.(watch|com|me|gg)/.test(host)) return 'Facebook'
+  return host.replace(/^www\./, '')
 }
 
 export function parseProgressLine(line: string, task: DownloadTask): boolean {

@@ -1,18 +1,19 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
-  ArrowLeft, Bell, Check, ChevronDown, CircleHelp, ClipboardPaste, Cpu, Download, ExternalLink,
-  FileAudio, FileVideo, FolderOpen, Heart, History, Link2, ListVideo, LoaderCircle, MessageCircle, Monitor, Moon, Music2,
+  AlertCircle, ArrowLeft, Bell, Check, CheckCircle2, ChevronDown, ChevronRight, ClipboardPaste, Cpu, Download, ExternalLink,
+  FileAudio, FileVideo, FolderOpen, Globe, Heart, Link2, ListPlus, LoaderCircle, MessageCircle, Monitor, Moon, MoreVertical, Music2,
   Pause, Play, Plus, RefreshCw, RotateCcw, Search, Send, Settings2, ShieldCheck,
   SlidersHorizontal, Square, Sun, Trash2, Video, X
 } from 'lucide-react'
-import type { AppSettings, AppUpdateInfo, DownloadTask, MediaFormat, MediaInfo, MediaKind, SupportLinkTarget, ToolId, ToolSource, ToolUpdateSnapshot } from '../../shared/contracts'
+import type { AppSettings, AppUpdateInfo, CookiesBrowser, DownloadTask, MediaFormat, MediaInfo, MediaKind, SupportLinkTarget, ToolId, ToolSource, ToolUpdateSnapshot } from '../../shared/contracts'
 import { ConfirmDialog } from './components/ConfirmDialog'
-import { TaskList } from './components/TaskList'
+import { DownloadTable, type GroupByMode } from './components/DownloadTable'
 import { formatVersionNotice, translations, type Lang } from './i18n'
 import { useDownloadStore } from './stores/download-store'
 import appLogo from './assets/logo.png'
 
-type Page = 'home' | 'downloads' | 'history' | 'settings'
+type Page = 'downloads' | 'settings'
+type CategoryFilter = 'all' | 'unfinished' | 'finished' | 'failed' | 'video' | 'audio' | 'YouTube' | 'Facebook' | 'TikTok' | 'Instagram'
 type ThemeMode = 'light' | 'dark' | 'system'
 
 const formatDuration = (seconds: number | null) => {
@@ -35,7 +36,10 @@ const formatBytes = (bytes?: number) => {
 }
 
 export default function App() {
-  const [page, setPage] = useState<Page>('home')
+  const [page, setPage] = useState<Page>('downloads')
+  const [category, setCategory] = useState<CategoryFilter>('all')
+  const [groupBy, setGroupBy] = useState<GroupByMode>('none')
+  const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [url, setUrl] = useState('')
   const [analyzedUrl, setAnalyzedUrl] = useState('')
   const [kind, setKind] = useState<MediaKind>('video')
@@ -47,7 +51,10 @@ export default function App() {
   const [analyzing, setAnalyzing] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
-  const [showHelpModal, setShowHelpModal] = useState(false)
+  const [showBatchModal, setShowBatchModal] = useState(false)
+  const [showMoreMenu, setShowMoreMenu] = useState(false)
+  const [categoriesOpen, setCategoriesOpen] = useState(true)
+  const [platformsOpen, setPlatformsOpen] = useState(true)
   const [showSupportModal, setShowSupportModal] = useState(false)
   const [showUpdateModal, setShowUpdateModal] = useState(false)
   const [confirmClear, setConfirmClear] = useState(false)
@@ -55,10 +62,6 @@ export default function App() {
   const [settings, setSettings] = useState<AppSettings | null>(null)
   const [saving, setSaving] = useState(false)
   const [submitting, setSubmitting] = useState(false)
-  const [historyQuery, setHistoryQuery] = useState('')
-  const [platformFilter, setPlatformFilter] = useState<'all' | 'YouTube' | 'Facebook' | 'TikTok'>('all')
-  const [formatFilter, setFormatFilter] = useState<'all' | 'video' | 'audio'>('all')
-  const [statusFilter, setStatusFilter] = useState<'all' | 'completed' | 'failed' | 'cancelled'>('all')
   const [toolStatus, setToolStatus] = useState<ToolUpdateSnapshot | null>(null)
   const [appUpdate, setAppUpdate] = useState<AppUpdateInfo | null>(null)
   const [theme, setTheme] = useState<ThemeMode>(() => {
@@ -140,10 +143,49 @@ export default function App() {
   }, [lang])
 
   useEffect(() => {
-    if (!showHelpModal && !showSupportModal && !showUpdateModal && !confirmClear && !confirmCancelAll) return
+    const onGlobalKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null
+      const inInput = target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)
+      if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === 'l' || e.key.toLowerCase() === 'f')) {
+        e.preventDefault()
+        if (page !== 'downloads') setPage('downloads')
+        requestAnimationFrame(() => {
+          urlInputRef.current?.focus()
+          urlInputRef.current?.select()
+        })
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') {
+        e.preventDefault()
+        setShowBatchModal(true)
+      } else if ((e.ctrlKey || e.metaKey) && e.key === ',') {
+        e.preventDefault()
+        setPage(p => (p === 'settings' ? 'downloads' : 'settings'))
+      } else if (e.key === 'Delete' && !inInput && selectedIds.length > 0) {
+        e.preventDefault()
+        void deleteSelectedOrCompleted()
+      }
+    }
+    window.addEventListener('keydown', onGlobalKey)
+    return () => window.removeEventListener('keydown', onGlobalKey)
+  }, [page, selectedIds])
+
+  useEffect(() => {
+    if (!notice) return
+    const timer = setTimeout(() => setNotice(''), 4000)
+    return () => clearTimeout(timer)
+  }, [notice])
+
+  useEffect(() => {
+    if (!showMoreMenu) return
+    const close = () => setShowMoreMenu(false)
+    window.addEventListener('click', close)
+    return () => window.removeEventListener('click', close)
+  }, [showMoreMenu])
+
+  useEffect(() => {
+    if (!showBatchModal && !showSupportModal && !showUpdateModal && !confirmClear && !confirmCancelAll) return
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
-      if (showHelpModal) setShowHelpModal(false)
+      if (showBatchModal) setShowBatchModal(false)
       if (showSupportModal) setShowSupportModal(false)
       if (confirmClear) setConfirmClear(false)
       if (confirmCancelAll) setConfirmCancelAll(false)
@@ -151,13 +193,13 @@ export default function App() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [showHelpModal, showSupportModal, showUpdateModal, confirmClear, confirmCancelAll, toolStatus?.updating])
+  }, [showBatchModal, showSupportModal, showUpdateModal, confirmClear, confirmCancelAll, toolStatus?.updating])
 
   const queueTasks = useMemo(() => tasks.filter(x => ['queued', 'analyzing', 'downloading', 'paused'].includes(x.status)), [tasks])
   const runningTasks = useMemo(() => tasks.filter(x => ['queued', 'analyzing', 'downloading'].includes(x.status)), [tasks])
   const pausedTasks = useMemo(() => tasks.filter(x => x.status === 'paused'), [tasks])
-  const pendingCount = useMemo(() => tasks.filter(x => x.status === 'queued').length, [tasks])
   const completedCount = useMemo(() => tasks.filter(x => x.status === 'completed').length, [tasks])
+  const failedCount = useMemo(() => tasks.filter(x => x.status === 'failed' || x.status === 'cancelled').length, [tasks])
   const overallProgress = useMemo(() => {
     if (!queueTasks.length) return 0
     return Math.round(queueTasks.reduce((acc, item) => acc + item.progress, 0) / queueTasks.length)
@@ -177,18 +219,21 @@ export default function App() {
     return id ? toolStatus.tools[id] : null
   }, [toolStatus])
 
-  const historyTasks = useMemo(() => {
-    const q = historyQuery.trim().toLowerCase()
+  const filteredTasks = useMemo(() => {
+    const raw = url.trim()
+    const q = raw && !/^https?:\/\//i.test(raw) ? raw.toLowerCase() : ''
     return tasks.filter(item => {
-      if (!['completed', 'failed', 'cancelled'].includes(item.status)) return false
-      if (platformFilter !== 'all' && item.platform !== platformFilter) return false
-      if (formatFilter !== 'all' && item.kind !== formatFilter) return false
-      if (statusFilter !== 'all' && item.status !== statusFilter) return false
+      if (category === 'unfinished' && !['queued', 'analyzing', 'downloading', 'paused'].includes(item.status)) return false
+      if (category === 'finished' && item.status !== 'completed') return false
+      if (category === 'failed' && !['failed', 'cancelled'].includes(item.status)) return false
+      if (category === 'video' && item.kind !== 'video') return false
+      if (category === 'audio' && item.kind !== 'audio') return false
+      if (['YouTube', 'Facebook', 'TikTok', 'Instagram'].includes(category) && item.platform !== category) return false
       if (!q) return true
       const fileName = item.filePath?.split(/[\\/]/).pop()?.toLowerCase() ?? ''
       return item.title.toLowerCase().includes(q) || fileName.includes(q) || item.platform.toLowerCase().includes(q) || item.kind.toLowerCase().includes(q)
     })
-  }, [tasks, historyQuery, platformFilter, formatFilter, statusFilter])
+  }, [tasks, category, url])
 
   const videoQualities = useMemo(() => {
     if (!media) return []
@@ -218,11 +263,13 @@ export default function App() {
   async function pasteFromClipboard() {
     setError('')
     try {
-      const text = (await navigator.clipboard.readText()).trim()
+      const raw = await window.fsr.readClipboardText()
+      const text = raw.trim()
       if (!text) { setError('Your clipboard is empty.'); return }
       const lines = extractBatchLinks(text)
       if (lines.length > 1) {
         setBatchText(lines.join('\n'))
+        setShowBatchModal(true)
         setMedia(null)
         setAnalyzedUrl('')
         return
@@ -249,8 +296,7 @@ export default function App() {
       if (result.playlistItems?.length) {
         setSelectedPlaylistUrls(result.playlistItems.map(item => item.url))
       } else {
-        const preferred = result.formats.find(f => f.hasVideo && f.hasAudio) ?? result.formats.find(f => f.hasVideo)
-        setSelectedFormat(preferred?.formatId ?? 'best')
+        setSelectedFormat('best')
       }
     } catch (e) {
       if (seq === analyzeSeqRef.current) setError(e instanceof Error ? e.message : 'Could not analyze this link.')
@@ -318,6 +364,7 @@ export default function App() {
       )
       setNotice(`Added ${links.length} link${links.length > 1 ? 's' : ''} to your download queue.`)
       setBatchText('')
+      setShowBatchModal(false)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not queue batch links.')
     } finally {
@@ -328,8 +375,13 @@ export default function App() {
   async function retryTask(task: DownloadTask) {
     setError(''); setNotice('')
     try {
-      await window.fsr.enqueue({ url: task.url, kind: task.kind, formatId: task.formatId, includeSubtitles: task.includeSubtitles })
-      setNotice(`Re-queued "${task.title}".`)
+      if (task.status === 'failed') {
+        await window.fsr.resume(task.id)
+        setNotice(`Resuming "${task.title}"…`)
+      } else {
+        await window.fsr.enqueue({ url: task.url, kind: task.kind, formatId: task.formatId, includeSubtitles: task.includeSubtitles })
+        setNotice(`Re-queued "${task.title}".`)
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not retry download.')
     }
@@ -405,15 +457,10 @@ export default function App() {
     if (!failed.length) return
     setError(''); setNotice('')
     try {
-      await window.fsr.enqueueBatch(
-        failed.slice(0, 50).map(item => ({
-          url: item.url,
-          kind: item.kind,
-          formatId: item.formatId,
-          includeSubtitles: item.includeSubtitles
-        }))
-      )
-      setNotice(`Re-queued ${Math.min(failed.length, 50)} failed item${failed.length > 1 ? 's' : ''}.`)
+      for (const item of failed.slice(0, 50)) {
+        await window.fsr.resume(item.id)
+      }
+      setNotice(`Resuming ${Math.min(failed.length, 50)} failed item${failed.length > 1 ? 's' : ''}…`)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not retry failed downloads.')
     }
@@ -459,6 +506,16 @@ export default function App() {
       setNotice('Link copied to clipboard.')
     } catch {
       setError('Could not copy link.')
+    }
+  }
+
+  async function copyTaskError(message: string) {
+    setError('')
+    try {
+      await navigator.clipboard.writeText(message)
+      setNotice('Error details copied to clipboard.')
+    } catch {
+      setError('Could not copy error details.')
     }
   }
 
@@ -526,7 +583,7 @@ export default function App() {
       setAppUpdate(next)
       if (next.status === 'dev-mode') setNotice('App auto-update runs in the installed build.')
       else if (next.status === 'up-to-date') setNotice(formatVersionNotice(t.latestVersionNotice, next.currentVersion))
-      else if (next.status === 'downloaded') setNotice(`Downloader FSR v${next.availableVersion} is ready. Restart to update.`)
+      else if (next.status === 'downloaded') setNotice(`Downloader v${next.availableVersion} is ready. Restart to update.`)
       else if (next.status === 'error' && next.error) setError(next.error)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not check for app updates.')
@@ -551,167 +608,353 @@ export default function App() {
     setTheme(prev => (prev === 'light' ? 'dark' : prev === 'dark' ? 'system' : 'light'))
   }
 
+  function toggleSelect(id: string) {
+    setSelectedIds(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]))
+  }
+
+  async function resumeSelectedOrAll() {
+    const selectedResumable = tasks.filter(x => selectedIds.includes(x.id) && (x.status === 'paused' || x.status === 'failed'))
+    if (selectedResumable.length > 0) {
+      for (const item of selectedResumable) await resumeTask(item.id)
+      return
+    }
+    await resumeAllTasks()
+  }
+
+  async function pauseSelectedOrAll() {
+    const selectedRunning = tasks.filter(x => selectedIds.includes(x.id) && ['queued', 'analyzing', 'downloading'].includes(x.status))
+    if (selectedRunning.length > 0) {
+      for (const item of selectedRunning) await pauseTask(item.id)
+      return
+    }
+    await pauseAllTasks()
+  }
+
+  async function deleteSelectedOrCompleted() {
+    if (selectedIds.length > 0) {
+      const selected = tasks.filter(x => selectedIds.includes(x.id))
+      for (const item of selected) {
+        if (['queued', 'analyzing', 'downloading', 'paused'].includes(item.status)) await cancelTask(item.id)
+        else await removeTask(item.id)
+      }
+      setSelectedIds([])
+      return
+    }
+    if (completedCount > 0) await clearCompletedTasks()
+  }
+
   return (
-    <div className="rosi-shell">
-      <header className="rosi-topbar">
-        <div className="rosi-topbar-left">
+    <div
+      className="idm-shell"
+      onDragOver={e => {
+        if (e.dataTransfer.types.includes('text/uri-list') || e.dataTransfer.types.includes('text/plain')) {
+          e.preventDefault()
+        }
+      }}
+      onDrop={e => {
+        const dropped = (e.dataTransfer.getData('text/uri-list') || e.dataTransfer.getData('text/plain') || '').trim()
+        if (!dropped.startsWith('https://')) return
+        e.preventDefault()
+        if (page !== 'downloads') setPage('downloads')
+        const lines = extractBatchLinks(dropped)
+        if (lines.length > 1) {
+          setBatchText(lines.join('\n'))
+          setShowBatchModal(true)
+          return
+        }
+        setUrl(dropped)
+        void analyze(dropped)
+      }}
+    >
+      <header className="idm-toolbar">
+        <div className="idm-toolbar-left">
+          <button type="button" className="idm-tool-btn" onClick={() => setShowBatchModal(true)} title={t.batchUrls}>
+            <ListPlus size={17} strokeWidth={1.8} />
+            <span>{t.batchUrls}</span>
+          </button>
+
+          <div className="idm-tool-sep" />
+
           <button
             type="button"
-            className={`rosi-icon-btn ${page === 'settings' ? 'active' : ''}`}
-            onClick={() => navigate(page === 'settings' ? 'home' : 'settings')}
+            className="idm-tool-btn"
+            disabled={pausedTasks.length === 0 && !tasks.some(x => selectedIds.includes(x.id) && x.status === 'failed')}
+            onClick={() => void resumeSelectedOrAll()}
+            title={t.resume}
+          >
+            <Play size={17} strokeWidth={1.8} />
+            <span>{t.resume}</span>
+          </button>
+          <button
+            type="button"
+            className="idm-tool-btn"
+            disabled={runningTasks.length === 0}
+            onClick={() => void pauseSelectedOrAll()}
+            title={t.pause}
+          >
+            <Pause size={17} strokeWidth={1.8} />
+            <span>{t.pause}</span>
+          </button>
+          <button
+            type="button"
+            className="idm-tool-btn danger"
+            disabled={queueTasks.length === 0}
+            onClick={() => setConfirmCancelAll(true)}
+            title={t.stopAll}
+          >
+            <Square size={16} strokeWidth={1.8} />
+            <span>{t.stopAll}</span>
+          </button>
+          <button
+            type="button"
+            className="idm-tool-btn danger"
+            disabled={selectedIds.length === 0 && completedCount === 0}
+            onClick={() => void deleteSelectedOrCompleted()}
+            title={selectedIds.length > 0 ? t.deleteSelected : t.clearCompleted}
+          >
+            <Trash2 size={17} strokeWidth={1.8} />
+            <span>{selectedIds.length > 0 ? `${t.deleteSelected} (${selectedIds.length})` : t.deleteSelected}</span>
+          </button>
+
+          <div className="idm-tool-sep" />
+
+          <button type="button" className="idm-tool-btn" onClick={() => void openDownloadsFolder()} title={t.openFolder}>
+            <FolderOpen size={17} strokeWidth={1.8} />
+            <span>{t.openFolder}</span>
+          </button>
+          <button
+            type="button"
+            className={`idm-tool-btn ${page === 'settings' ? 'active' : ''}`}
+            onClick={() => navigate(page === 'settings' ? 'downloads' : 'settings')}
             title={t.settings}
-            aria-label={t.settings}
           >
             <Settings2 size={17} strokeWidth={1.8} />
-            {toolUpdateCount > 0 && <span className="rosi-badge-dot">{toolUpdateCount}</span>}
-          </button>
-          <button
-            type="button"
-            className={`rosi-icon-btn ${page === 'downloads' ? 'active' : ''}`}
-            onClick={() => navigate(page === 'downloads' ? 'home' : 'downloads')}
-            title={t.queue}
-            aria-label={t.queue}
-          >
-            <Download size={17} strokeWidth={1.8} />
-            {queueTasks.length > 0 && <span className="rosi-badge-dot">{queueTasks.length}</span>}
-          </button>
-          <button
-            type="button"
-            className={`rosi-icon-btn ${page === 'history' ? 'active' : ''}`}
-            onClick={() => navigate(page === 'history' ? 'home' : 'history')}
-            title={t.history}
-            aria-label={t.history}
-          >
-            <History size={17} strokeWidth={1.8} />
-          </button>
-          <button
-            type="button"
-            className="rosi-icon-btn"
-            onClick={() => void openDownloadsFolder()}
-            title={t.openDownloads}
-            aria-label={t.openDownloads}
-          >
-            <FolderOpen size={17} strokeWidth={1.8} />
+            <span>{t.settings}</span>
           </button>
         </div>
 
-        <button type="button" className="rosi-brand" onClick={() => navigate('home')} title={t.home}>
-          <img src={appLogo} alt="Downloader FSR" />
-          <div>Downloader <span>FSR</span></div>
-        </button>
-
-        <div className="rosi-topbar-right">
-          {appUpdate?.status === 'downloading' && (
-            <button className="topbar-pill-btn update" onClick={() => navigate('settings')} title="Downloading application update">
-              <LoaderCircle className="spin" size={14} strokeWidth={1.8} />
-              <span>{Math.round(appUpdate.progress)}%</span>
-            </button>
-          )}
-          {appUpdate?.status === 'downloaded' && (
-            <button
-              className="topbar-pill-btn update"
-              disabled={runningTasks.length > 0}
-              onClick={() => void restartToUpdateApp()}
-              title={runningTasks.length > 0 ? 'Finish active downloads before restarting' : 'Restart and install new app version'}
-            >
-              <Download size={14} strokeWidth={1.8} />
-              <span>v{appUpdate.availableVersion}</span>
-            </button>
-          )}
-          {(toolStatus?.checking || toolStatus?.updating || toolUpdateCount > 0) && (
-            <button
-              className={`topbar-pill-btn ${toolUpdateCount > 0 ? 'update' : ''}`}
-              onClick={() => setShowUpdateModal(true)}
-              title="Download engine status & updates"
-            >
-              {toolStatus?.checking || toolStatus?.updating ? (
-                <LoaderCircle className="spin" size={14} strokeWidth={1.8} />
-              ) : (
-                <span className="topbar-dot update" />
-              )}
-              <span>
-                {toolStatus?.updating
-                  ? updatingTool && updatingTool.progress > 0
-                    ? `${Math.round(updatingTool.progress)}%`
-                    : 'Updating…'
-                  : toolStatus?.checking
-                    ? t.checkingUpdates
-                    : `${toolUpdateCount} update${toolUpdateCount > 1 ? 's' : ''}`}
-              </span>
-            </button>
-          )}
+        <div className="idm-toolbar-right">
           <button
             type="button"
-            className="rosi-icon-btn"
+            className="icon-button"
             title={`Theme: ${theme}`}
             onClick={cycleTheme}
             aria-label="Cycle theme"
           >
             {theme === 'light' ? <Sun size={16} strokeWidth={1.8} /> : theme === 'dark' ? <Moon size={16} strokeWidth={1.8} /> : <Monitor size={16} strokeWidth={1.8} />}
           </button>
-          <button type="button" className="rosi-icon-btn" title="Help & tips" onClick={() => setShowHelpModal(true)} aria-label="Help">
-            <CircleHelp size={17} strokeWidth={1.8} />
-          </button>
-          <button type="button" className="rosi-icon-btn" title={t.contactSupport} onClick={() => setShowSupportModal(true)} aria-label={t.contactSupport}>
-            <Heart size={16} strokeWidth={1.8} />
-          </button>
-        </div>
-      </header>
-
-      <main className="rosi-main">
-        {(error || notice) && (
-          <div className="rosi-alerts">
-            {error && (
-              <div className="alert error-alert">
-                <span className="alert-text">{error}</span>
-                <button className="alert-close" onClick={() => setError('')} aria-label="Dismiss error"><X size={15} strokeWidth={1.8} /></button>
-              </div>
-            )}
-            {notice && (
-              <div className="alert success-alert">
-                <Check size={16} strokeWidth={1.8} />
-                <span className="alert-text">{notice}</span>
-                <button className="alert-close" onClick={() => setNotice('')} aria-label="Dismiss notice"><X size={15} strokeWidth={1.8} /></button>
+          <div className="idm-dropdown-wrap" onClick={e => e.stopPropagation()}>
+            <button
+              type="button"
+              className="icon-button"
+              title={t.moreActions}
+              aria-expanded={showMoreMenu}
+              onClick={() => setShowMoreMenu(v => !v)}
+            >
+              <MoreVertical size={16} strokeWidth={1.8} />
+            </button>
+            {showMoreMenu && (
+              <div className="idm-dropdown-menu" role="menu">
+                <button
+                  type="button"
+                  disabled={!tasks.some(item => item.status === 'failed')}
+                  onClick={() => { setShowMoreMenu(false); void retryFailedTasks() }}
+                >
+                  <RotateCcw size={14} strokeWidth={1.8} /> {t.retryFailed}
+                </button>
+                <button
+                  type="button"
+                  disabled={completedCount === 0}
+                  onClick={() => { setShowMoreMenu(false); void clearCompletedTasks() }}
+                >
+                  <Check size={14} strokeWidth={1.8} /> {t.clearCompleted}
+                </button>
+                <button
+                  type="button"
+                  className="danger"
+                  disabled={!tasks.some(item => ['completed', 'failed', 'cancelled'].includes(item.status))}
+                  onClick={() => { setShowMoreMenu(false); setConfirmClear(true) }}
+                >
+                  <Trash2 size={14} strokeWidth={1.8} /> {t.clearHistory}
+                </button>
+                <div style={{ height: 1, background: 'var(--border)', margin: '3px 4px' }} />
+                <button
+                  type="button"
+                  onClick={() => { setShowMoreMenu(false); setShowSupportModal(true) }}
+                >
+                  <Heart size={14} strokeWidth={1.8} /> {t.contactSupport}
+                </button>
               </div>
             )}
           </div>
+        </div>
+      </header>
+
+      {page === 'downloads' && (
+        <div className="idm-quickbar">
+          <div className="idm-quickbar-input">
+            <Link2 size={16} strokeWidth={1.8} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
+            <input
+              ref={urlInputRef}
+              value={url}
+              onChange={e => setUrl(e.target.value)}
+              onPaste={e => {
+                const pasted = e.clipboardData.getData('text').trim()
+                if (!pasted) return
+                const lines = extractBatchLinks(pasted)
+                if (lines.length > 1) {
+                  e.preventDefault()
+                  setBatchText(lines.join('\n'))
+                  setShowBatchModal(true)
+                  setMedia(null)
+                  setAnalyzedUrl('')
+                  return
+                }
+                if (pasted.startsWith('https://')) {
+                  e.preventDefault()
+                  setUrl(pasted)
+                  void analyze(pasted)
+                }
+              }}
+              onKeyDown={e => {
+                if (e.key !== 'Enter' || analyzing) return
+                if (media && analyzedUrl === url.trim()) void startDownload()
+                else void analyze()
+              }}
+              placeholder={t.omniPlaceholder}
+              aria-label="Media URL or search"
+            />
+            {url && (
+              <button className="url-clear-btn" onClick={() => setUrl('')} title="Clear link" aria-label="Clear link">
+                <X size={14} strokeWidth={1.8} />
+              </button>
+            )}
+          </div>
+          <select
+            className="idm-quick-select"
+            value={groupBy}
+            onChange={e => setGroupBy(e.target.value as GroupByMode)}
+            aria-label={t.groupBy}
+            title={t.groupBy}
+          >
+            <option value="none">{t.groupNone}</option>
+            <option value="platform">{t.groupPlatform}</option>
+            <option value="status">{t.groupStatus}</option>
+            <option value="format">{t.groupFormat}</option>
+          </select>
+          <select
+            className="idm-quick-select"
+            value={kind}
+            onChange={e => setKind(e.target.value as MediaKind)}
+            aria-label="Default download format"
+          >
+            <option value="video">Video (MP4)</option>
+            <option value="audio">Audio (MP3)</option>
+          </select>
+          <button type="button" className="secondary-button" onClick={() => void pasteFromClipboard()} title={t.paste}>
+            <ClipboardPaste size={15} strokeWidth={1.8} />
+            <span>{t.paste}</span>
+          </button>
+          <button
+            type="button"
+            className="primary-button"
+            onClick={() => {
+              if (media && analyzedUrl === url.trim()) void startDownload()
+              else void analyze()
+            }}
+            disabled={analyzing || submitting}
+          >
+            {analyzing ? <LoaderCircle className="spin" size={15} strokeWidth={1.8} /> : <Download size={15} strokeWidth={1.8} />}
+            <span>{analyzing ? t.checking : media && analyzedUrl === url.trim() ? t.download : t.checkLink}</span>
+          </button>
+        </div>
+      )}
+
+      {(error || notice) && (
+        <div style={{ padding: '8px 14px 0' }}>
+          {error && (
+            <div className="alert error-alert" style={{ marginBottom: notice ? 8 : 0 }}>
+              <span className="alert-text">{error}</span>
+              <button className="alert-close" onClick={() => setError('')} aria-label="Dismiss error"><X size={15} strokeWidth={1.8} /></button>
+            </div>
+          )}
+          {notice && (
+            <div className="alert success-alert" style={{ marginBottom: 0 }}>
+              <Check size={16} strokeWidth={1.8} />
+              <span className="alert-text">{notice}</span>
+              <button className="alert-close" onClick={() => setNotice('')} aria-label="Dismiss notice"><X size={15} strokeWidth={1.8} /></button>
+            </div>
+          )}
+        </div>
+      )}
+
+      <div className="idm-workspace">
+        {page === 'downloads' && (
+          <aside className="idm-sidebar">
+            <button type="button" className={`idm-cat-btn ${category === 'all' ? 'active' : ''}`} onClick={() => setCategory('all')}>
+              <Download size={15} strokeWidth={1.8} />
+              <span>{t.allDownloads}</span>
+              <b>{tasks.length}</b>
+            </button>
+            <button type="button" className={`idm-cat-btn ${category === 'unfinished' ? 'active' : ''}`} onClick={() => setCategory('unfinished')}>
+              <LoaderCircle size={15} strokeWidth={1.8} />
+              <span>{t.unfinished}</span>
+              <b>{queueTasks.length}</b>
+            </button>
+            <button type="button" className={`idm-cat-btn ${category === 'finished' ? 'active' : ''}`} onClick={() => setCategory('finished')}>
+              <CheckCircle2 size={15} strokeWidth={1.8} />
+              <span>{t.finished}</span>
+              <b>{completedCount}</b>
+            </button>
+            <button type="button" className={`idm-cat-btn ${category === 'failed' ? 'active' : ''}`} onClick={() => setCategory('failed')}>
+              <AlertCircle size={15} strokeWidth={1.8} />
+              <span>{t.failedCancelled}</span>
+              <b>{failedCount}</b>
+            </button>
+
+            <button type="button" className="idm-cat-toggle" onClick={() => setCategoriesOpen(o => !o)}>
+              <span>{t.categories}</span>
+              {categoriesOpen ? <ChevronDown size={13} strokeWidth={2} /> : <ChevronRight size={13} strokeWidth={2} />}
+            </button>
+            {categoriesOpen && (
+              <>
+                <button type="button" className={`idm-cat-btn ${category === 'video' ? 'active' : ''}`} onClick={() => setCategory('video')}>
+                  <Video size={15} strokeWidth={1.8} />
+                  <span>Video (MP4)</span>
+                  <b>{tasks.filter(x => x.kind === 'video').length}</b>
+                </button>
+                <button type="button" className={`idm-cat-btn ${category === 'audio' ? 'active' : ''}`} onClick={() => setCategory('audio')}>
+                  <Music2 size={15} strokeWidth={1.8} />
+                  <span>Audio (MP3)</span>
+                  <b>{tasks.filter(x => x.kind === 'audio').length}</b>
+                </button>
+              </>
+            )}
+
+            <button type="button" className="idm-cat-toggle" onClick={() => setPlatformsOpen(o => !o)}>
+              <span>{t.platforms}</span>
+              {platformsOpen ? <ChevronDown size={13} strokeWidth={2} /> : <ChevronRight size={13} strokeWidth={2} />}
+            </button>
+            {platformsOpen && (
+              <>
+                {(['YouTube', 'Facebook', 'TikTok', 'Instagram'] as const).map(plat => (
+                  <button key={plat} type="button" className={`idm-cat-btn ${category === plat ? 'active' : ''}`} onClick={() => setCategory(plat)}>
+                    <Globe size={15} strokeWidth={1.8} />
+                    <span>{plat}</span>
+                    <b>{tasks.filter(x => x.platform === plat).length}</b>
+                  </button>
+                ))}
+              </>
+            )}
+          </aside>
         )}
 
-        {page === 'home' && (
-          <div className="rosi-home">
-            <div className="rosi-hero-wrap">
-              <section className="rosi-hero-card">
-                <h1>{t.rosiTitle}</h1>
-                <p>{t.rosiSub}</p>
-
-                <div className="rosi-url-row">
-                  <div className="rosi-input-wrap">
-                    <Link2 size={16} strokeWidth={1.8} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
-                    <input
-                      ref={urlInputRef}
-                      value={url}
-                      onChange={e => setUrl(e.target.value)}
-                      onKeyDown={e => { if (e.key === 'Enter' && !analyzing) void analyze() }}
-                      placeholder="https://youtube.com/watch?v=..."
-                      aria-label="Media URL"
-                    />
-                    {url && (
-                      <button className="url-clear-btn" onClick={() => setUrl('')} title="Clear link" aria-label="Clear link">
-                        <X size={14} strokeWidth={1.8} />
-                      </button>
-                    )}
-                    <button className="rosi-paste-icon-btn" onClick={() => void pasteFromClipboard()} type="button" title={t.paste} aria-label={t.paste}>
-                      <ClipboardPaste size={15} strokeWidth={1.8} />
-                    </button>
-                  </div>
-                  <button className="rosi-primary-btn" onClick={() => void analyze()} disabled={analyzing}>
-                    {analyzing ? <LoaderCircle className="spin" size={16} strokeWidth={1.8} /> : <Download size={16} strokeWidth={1.8} />}
-                    <span>{analyzing ? t.checking : t.download}</span>
-                  </button>
-                </div>
-
-                {media && (
-                  <div className="media-preview">
+        <main className="idm-main">
+          {page === 'downloads' && (
+            <>
+              {media && (
+                <div className="idm-preview-banner">
+                  <div className="media-preview" style={{ marginTop: 0 }}>
                     <div className="preview-thumb">
                       {media.thumbnail ? <img src={media.thumbnail} alt="" /> : <FileVideo size={26} strokeWidth={1.8} />}
                       <span>{media.playlistItems?.length ? `${media.playlistItems.length} videos` : formatDuration(media.duration)}</span>
@@ -778,7 +1021,7 @@ export default function App() {
                         <label className="format-select">
                           <span>QUALITY</span>
                           <select value={selectedFormat} onChange={e => setSelectedFormat(e.target.value)}>
-                            <option value="best">Best available (Auto)</option>
+                            <option value="best">Best available (Up to 4K / Auto)</option>
                             {videoQualities.map(({ format: f, label }, idx) => {
                               const size = formatBytes(f.filesize)
                               return (
@@ -819,201 +1062,15 @@ export default function App() {
                       </button>
                     </div>
                   </div>
-                )}
-              </section>
-            </div>
-
-            <section className="rosi-queue-card">
-              <div className="rosi-queue-head">
-                <div className="rosi-queue-title">
-                  <ListVideo size={16} strokeWidth={1.8} style={{ color: 'var(--text-accent)' }} />
-                  <span>{t.queue}</span>
-                  <span className="rosi-count-pill">{queueTasks.length}</span>
                 </div>
-                <div className="rosi-queue-head-right">
-                  <div className="segmented" style={{ padding: 2 }}>
-                    <button type="button" className={kind === 'video' ? 'selected' : ''} onClick={() => setKind('video')} style={{ padding: '4px 9px', fontSize: 11.5 }}>
-                      MP4
-                    </button>
-                    <button type="button" className={kind === 'audio' ? 'selected' : ''} onClick={() => setKind('audio')} style={{ padding: '4px 9px', fontSize: 11.5 }}>
-                      MP3
-                    </button>
-                  </div>
-                  {kind === 'video' && (
-                    <label className="subtitle-toggle" style={{ fontSize: 11.5 }}>
-                      <input type="checkbox" checked={includeSubtitles} onChange={e => setIncludeSubtitles(e.target.checked)} />
-                      <span>.srt</span>
-                    </label>
-                  )}
-                  <button type="button" className="text-button" onClick={() => navigate('downloads')} style={{ fontSize: 12 }}>
-                    {t.viewAll} <ExternalLink size={13} strokeWidth={1.8} />
-                  </button>
-                </div>
-              </div>
-
-              <div className="rosi-queue-input-row">
-                <textarea
-                  className="rosi-queue-textarea"
-                  rows={1}
-                  value={batchText}
-                  onChange={e => setBatchText(e.target.value)}
-                  placeholder={t.batchPlaceholder}
-                />
-                <button
-                  type="button"
-                  className="rosi-primary-btn compact"
-                  onClick={() => void startBatchDownload()}
-                  disabled={submitting || extractBatchLinks(batchText).length === 0}
-                >
-                  <Plus size={15} strokeWidth={1.8} />
-                  <span>
-                    {submitting
-                      ? t.adding
-                      : extractBatchLinks(batchText).length > 0
-                        ? `${t.addUrls} (${extractBatchLinks(batchText).length})`
-                        : t.addUrls}
-                  </span>
-                </button>
-              </div>
-
-              <div className="rosi-queue-controls">
-                <button
-                  type="button"
-                  className="rosi-pill-btn"
-                  disabled={submitting || (extractBatchLinks(batchText).length === 0 && pausedTasks.length === 0)}
-                  onClick={() => {
-                    if (extractBatchLinks(batchText).length > 0) void startBatchDownload()
-                    else if (pausedTasks.length > 0) void resumeAllTasks()
-                  }}
-                >
-                  <Play size={13} strokeWidth={1.8} />
-                  <span>{pausedTasks.length > 0 && extractBatchLinks(batchText).length === 0 ? t.resumeAll : t.startQueue}</span>
-                </button>
-                {runningTasks.length > 0 && (
-                  <button type="button" className="rosi-pill-btn" onClick={() => void pauseAllTasks()}>
-                    <Pause size={13} strokeWidth={1.8} />
-                    <span>{t.pauseAll}</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="rosi-pill-btn"
-                  disabled={queueTasks.length === 0}
-                  onClick={() => setConfirmCancelAll(true)}
-                >
-                  <Square size={12} strokeWidth={1.8} />
-                  <span>{t.cancelQueue}</span>
-                </button>
-                <button
-                  type="button"
-                  className="rosi-pill-btn"
-                  disabled={!batchText && completedCount === 0}
-                  onClick={() => {
-                    if (batchText) setBatchText('')
-                    if (completedCount > 0) void clearCompletedTasks()
-                  }}
-                >
-                  <Trash2 size={13} strokeWidth={1.8} />
-                  <span>{t.clearQueue}</span>
-                </button>
-              </div>
-
-              {queueTasks.length > 0 ? (
-                <div className="rosi-queue-list">
-                  <TaskList
-                    tasks={queueTasks}
-                    t={t}
-                    onPause={id => void pauseTask(id)}
-                    onResume={id => void resumeTask(id)}
-                    onCancel={id => void cancelTask(id)}
-                    onOpen={path => void openTaskFile(path)}
-                    onReveal={path => void revealTaskFile(path)}
-                    onRetry={item => void retryTask(item)}
-                    onCopyLink={link => void copyTaskLink(link)}
-                    emptyTitle={t.emptyTitle}
-                    emptyText={t.queueStatusEmpty}
-                  />
-                </div>
-              ) : (
-                <div className="rosi-queue-empty">{t.queueStatusEmpty}</div>
               )}
-            </section>
 
-            <footer className="rosi-footer">
-              <button type="button" className="rosi-footer-link" onClick={() => navigate('history')}>{t.history}</button>
-              <span>·</span>
-              <button type="button" className="rosi-footer-link" onClick={() => void openDownloadsFolder()}>{t.openFolder}</button>
-              <span>·</span>
-              <button type="button" className="rosi-footer-link" onClick={() => setShowSupportModal(true)}>{t.supportProject}</button>
-              <span>·</span>
-              <span>
-                {t.creditsLabel} <span className="rosi-footer-heart"><Heart size={12} fill="currentColor" strokeWidth={1.8} /></span>
-              </span>
-            </footer>
-          </div>
-        )}
-
-          {page === 'downloads' && (
-            <div className="rosi-subpage">
-              <PageHeader title={t.queueTitle} subtitle={t.queueSub} onBack={() => navigate('home')} backLabel={t.backToHome} />
-              <div className="download-center-card">
-                <div className="dc-metrics">
-                  <div className="dc-metric">
-                    <span>{t.overallProgress}</span>
-                    <strong>{overallProgress}%</strong>
-                  </div>
-                  <div className="dc-metric">
-                    <span>{t.totalDownloads}</span>
-                    <strong>{tasks.length}</strong>
-                  </div>
-                  <div className="dc-metric">
-                    <span>{t.activeCountLabel}</span>
-                    <strong>{runningTasks.length}</strong>
-                  </div>
-                  <div className="dc-metric">
-                    <span>{t.queuedDownloads}</span>
-                    <strong>{pendingCount}</strong>
-                  </div>
-                  <div className="dc-metric">
-                    <span>{t.downloadSpeed}</span>
-                    <strong>{activeSpeed}</strong>
-                  </div>
-                </div>
-                <div className="dc-actions">
-                  {runningTasks.length > 0 && (
-                    <button type="button" className="secondary-button" onClick={() => void pauseAllTasks()}>
-                      <Pause size={15} strokeWidth={1.8} /> {t.pauseAll}
-                    </button>
-                  )}
-                  {pausedTasks.length > 0 && (
-                    <button type="button" className="primary-button" onClick={() => void resumeAllTasks()}>
-                      <Play size={15} strokeWidth={1.8} /> {t.resumeAll}
-                    </button>
-                  )}
-                  <button type="button" className="secondary-button" onClick={() => void openDownloadsFolder()}>
-                    <FolderOpen size={15} strokeWidth={1.8} /> {t.openFolder}
-                  </button>
-                  {completedCount > 0 && (
-                    <button type="button" className="secondary-button" onClick={() => void clearCompletedTasks()}>
-                      <Check size={15} strokeWidth={1.8} /> {t.clearCompleted}
-                    </button>
-                  )}
-                  {queueTasks.length > 0 && (
-                    <button type="button" className="danger-button" onClick={() => setConfirmCancelAll(true)}>
-                      <X size={15} strokeWidth={1.8} /> {t.cancelAll}
-                    </button>
-                  )}
-                  <button type="button" className="text-button" onClick={() => navigate('home')}>
-                    <Plus size={15} strokeWidth={1.8} /> {t.newDownload}
-                  </button>
-                  {settings?.downloadDirectory && (
-                    <span className="dc-location" title={settings.downloadDirectory}>{settings.downloadDirectory}</span>
-                  )}
-                </div>
-              </div>
-
-              <TaskList
-                tasks={queueTasks}
+              <DownloadTable
+                tasks={filteredTasks}
+                groupBy={groupBy}
+                selectedIds={selectedIds}
+                onToggleSelect={toggleSelect}
+                onToggleSelectAll={setSelectedIds}
                 t={t}
                 onPause={id => void pauseTask(id)}
                 onResume={id => void resumeTask(id)}
@@ -1022,82 +1079,18 @@ export default function App() {
                 onReveal={path => void revealTaskFile(path)}
                 onRetry={item => void retryTask(item)}
                 onCopyLink={link => void copyTaskLink(link)}
-                emptyTitle={t.emptyTitle}
-                emptyText={t.emptyQueue}
-                emptyActionLabel={t.newDownload}
-                onEmptyAction={() => navigate('home')}
-              />
-            </div>
-          )}
-
-          {page === 'history' && (
-            <div className="rosi-subpage">
-              <PageHeader title={t.historyTitle} subtitle={t.historySub} onBack={() => navigate('home')} backLabel={t.backToHome} />
-              <div className="history-toolbar">
-                <label className="history-search">
-                  <Search size={15} strokeWidth={1.8} />
-                  <input
-                    value={historyQuery}
-                    onChange={e => setHistoryQuery(e.target.value)}
-                    placeholder={t.filterPlaceholder}
-                    aria-label="Search history"
-                  />
-                  {historyQuery && (
-                    <button type="button" className="url-clear-btn" onClick={() => setHistoryQuery('')} aria-label="Clear search">
-                      <X size={14} strokeWidth={1.8} />
-                    </button>
-                  )}
-                </label>
-                <div className="history-filters">
-                  <select className="filter-select" value={platformFilter} onChange={e => setPlatformFilter(e.target.value as typeof platformFilter)} aria-label="Filter by platform">
-                    <option value="all">{t.allPlatforms}</option>
-                    <option value="YouTube">YouTube</option>
-                    <option value="Facebook">Facebook</option>
-                    <option value="TikTok">TikTok</option>
-                  </select>
-                  <select className="filter-select" value={formatFilter} onChange={e => setFormatFilter(e.target.value as typeof formatFilter)} aria-label="Filter by format">
-                    <option value="all">{t.allFormats}</option>
-                    <option value="video">MP4</option>
-                    <option value="audio">MP3</option>
-                  </select>
-                  <select className="filter-select" value={statusFilter} onChange={e => setStatusFilter(e.target.value as typeof statusFilter)} aria-label="Filter by status">
-                    <option value="all">{t.allStatuses}</option>
-                    <option value="completed">{t.statusCompleted}</option>
-                    <option value="failed">{t.statusFailed}</option>
-                    <option value="cancelled">{t.statusCancelled}</option>
-                  </select>
-                </div>
-                {tasks.some(item => item.status === 'failed') && (
-                  <button className="secondary-button" onClick={() => void retryFailedTasks()}>
-                    <RotateCcw size={15} strokeWidth={1.8} /> {t.retryFailed}
-                  </button>
-                )}
-                {tasks.some(item => ['completed', 'failed', 'cancelled'].includes(item.status)) && (
-                  <button className="secondary-button" onClick={() => setConfirmClear(true)}>
-                    <Trash2 size={15} strokeWidth={1.8} /> {t.clearHistory}
-                  </button>
-                )}
-              </div>
-              <TaskList
-                tasks={historyTasks}
-                t={t}
-                onPause={id => void pauseTask(id)}
-                onResume={id => void resumeTask(id)}
-                onCancel={id => void cancelTask(id)}
-                onOpen={path => void openTaskFile(path)}
-                onReveal={path => void revealTaskFile(path)}
-                onRetry={item => void retryTask(item)}
-                onCopyLink={link => void copyTaskLink(link)}
+                onCopyError={msg => void copyTaskError(msg)}
                 onRemove={id => void removeTask(id)}
                 emptyTitle={t.emptyTitle}
-                emptyText={historyQuery || platformFilter !== 'all' || formatFilter !== 'all' || statusFilter !== 'all' ? t.noMatches : t.emptyHistory}
+                emptyText={(url.trim() && !/^https?:\/\//i.test(url.trim())) || category !== 'all' ? t.noMatches : t.emptyRecent}
               />
-            </div>
+            </>
           )}
 
           {page === 'settings' && (
-            <div className="rosi-subpage">
-              <PageHeader title={t.settingsTitle} subtitle={t.settingsSub} onBack={() => navigate('home')} backLabel={t.backToHome} />
+            <div className="idm-main-scroll">
+              <div className="rosi-subpage">
+                <PageHeader title={t.settingsTitle} subtitle={t.settingsSub} onBack={() => navigate('downloads')} backLabel={t.backToDownloads} />
               {settings && (
                 <div className="settings-card">
                   <div className="settings-section">
@@ -1133,6 +1126,34 @@ export default function App() {
                           </button>
                         ))}
                       </div>
+                      <h3 style={{ marginTop: 16 }}>{t.speedLimit}</h3>
+                      <p>{t.speedLimitSub}</p>
+                      <select
+                        className="idm-quick-select"
+                        value={settings.speedLimit ?? ''}
+                        onChange={e => setSettings({ ...settings, speedLimit: e.target.value })}
+                        aria-label={t.speedLimit}
+                      >
+                        <option value="">{t.speedUnlimited}</option>
+                        <option value="1M">1 MB/s</option>
+                        <option value="2M">2 MB/s</option>
+                        <option value="5M">5 MB/s</option>
+                        <option value="10M">10 MB/s</option>
+                      </select>
+                      <h3 style={{ marginTop: 16 }}>{t.browserCookies}</h3>
+                      <p>{t.browserCookiesSub}</p>
+                      <select
+                        className="idm-quick-select"
+                        value={settings.cookiesBrowser ?? 'none'}
+                        onChange={e => setSettings({ ...settings, cookiesBrowser: e.target.value as CookiesBrowser })}
+                        aria-label={t.browserCookies}
+                      >
+                        <option value="none">{t.cookiesNone}</option>
+                        <option value="chrome">Google Chrome</option>
+                        <option value="edge">Microsoft Edge</option>
+                        <option value="brave">Brave</option>
+                        <option value="firefox">Firefox</option>
+                      </select>
                     </div>
                   </div>
                   <div className="settings-divider" />
@@ -1387,9 +1408,125 @@ export default function App() {
                   </div>
                 </div>
               )}
+              </div>
             </div>
           )}
-      </main>
+        </main>
+      </div>
+
+      <footer className="idm-statusbar">
+        <div className="idm-status-left">
+          <span>
+            {runningTasks.length > 0
+              ? `${runningTasks.length} ${t.activeCountLabel} · ${overallProgress}%`
+              : `${tasks.length} ${t.totalDownloads}`}
+          </span>
+          <span>·</span>
+          <button
+            type="button"
+            className="idm-status-link"
+            onClick={() => {
+              if (toolUpdateCount > 0 || toolStatus?.updating) setShowUpdateModal(true)
+              else navigate('settings')
+            }}
+          >
+            <span className={`topbar-dot ${toolUpdateCount > 0 ? 'update' : 'ready'}`} />
+            <span>
+              {toolStatus?.updating
+                ? updatingTool && updatingTool.progress > 0
+                  ? `Updating ${updatingTool.name} ${Math.round(updatingTool.progress)}%`
+                  : 'Updating engines…'
+                : toolStatus?.checking
+                  ? t.checkingUpdates
+                  : toolUpdateCount > 0
+                    ? `${toolUpdateCount} update${toolUpdateCount > 1 ? 's' : ''} available`
+                    : t.enginesReady}
+            </span>
+          </button>
+          {appUpdate?.status === 'downloading' && (
+            <span>· Updating app {Math.round(appUpdate.progress)}%</span>
+          )}
+          {appUpdate?.status === 'downloaded' && (
+            <button
+              type="button"
+              className="idm-status-link"
+              disabled={runningTasks.length > 0}
+              onClick={() => void restartToUpdateApp()}
+              style={{ color: 'var(--text-accent)', fontWeight: 600 }}
+            >
+              · {t.restartAndUpdate} (v{appUpdate.availableVersion})
+            </button>
+          )}
+        </div>
+
+        <div className="idm-status-right">
+          {activeSpeed !== '—' && <span>{activeSpeed}</span>}
+          {settings?.downloadDirectory && (
+            <button type="button" className="idm-status-link" onClick={() => void openDownloadsFolder()} title={settings.downloadDirectory}>
+              <FolderOpen size={12} strokeWidth={1.8} />
+              <span>{settings.downloadDirectory}</span>
+            </button>
+          )}
+          <span>·</span>
+          <span>{t.creditsLabel}</span>
+        </div>
+      </footer>
+
+      {showBatchModal && (
+        <div className="modal-backdrop" onClick={() => setShowBatchModal(false)}>
+          <div className="help-modal" style={{ width: 'min(540px, 100%)' }} onClick={e => e.stopPropagation()} role="dialog" aria-modal="true" aria-label={t.batchUrls}>
+            <div className="modal-header">
+              <div className="modal-title">
+                <div className="update-modal-icon"><ListPlus size={18} strokeWidth={1.8} /></div>
+                <div>
+                  <strong>{t.batchUrls}</strong>
+                  <span>One HTTPS URL per line (up to 50)</span>
+                </div>
+              </div>
+              <button className="icon-button small" onClick={() => setShowBatchModal(false)} aria-label="Close"><X size={16} strokeWidth={1.8} /></button>
+            </div>
+            <textarea
+              className="batch-textarea"
+              rows={6}
+              value={batchText}
+              onChange={e => setBatchText(e.target.value)}
+              onKeyDown={e => {
+                if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && extractBatchLinks(batchText).length > 0 && !submitting) {
+                  e.preventDefault()
+                  void startBatchDownload()
+                }
+              }}
+              placeholder={t.batchPlaceholder}
+              autoFocus
+            />
+            <div className="preview-controls" style={{ marginTop: 12 }}>
+              <div className="segmented">
+                <button type="button" className={kind === 'video' ? 'selected' : ''} onClick={() => setKind('video')}>
+                  <Video size={15} strokeWidth={1.8} /> Video (MP4)
+                </button>
+                <button type="button" className={kind === 'audio' ? 'selected' : ''} onClick={() => setKind('audio')}>
+                  <Music2 size={15} strokeWidth={1.8} /> Audio (MP3)
+                </button>
+              </div>
+              {kind === 'video' && (
+                <label className="subtitle-toggle">
+                  <input type="checkbox" checked={includeSubtitles} onChange={e => setIncludeSubtitles(e.target.checked)} />
+                  <span>Subtitles (.srt)</span>
+                </label>
+              )}
+              <button
+                type="button"
+                className="primary-button"
+                onClick={() => void startBatchDownload()}
+                disabled={submitting || extractBatchLinks(batchText).length === 0}
+              >
+                <Download size={15} strokeWidth={1.8} />
+                <span>{submitting ? t.adding : `${t.download} (${extractBatchLinks(batchText).length})`}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {showSupportModal && (
         <div className="modal-backdrop" onClick={() => setShowSupportModal(false)}>
@@ -1422,35 +1559,6 @@ export default function App() {
                 </div>
                 <ExternalLink size={15} strokeWidth={1.8} className="support-arrow" />
               </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {showHelpModal && (
-        <div className="modal-backdrop" onClick={() => setShowHelpModal(false)}>
-          <div className="help-modal" onClick={e => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Help">
-            <div className="modal-header">
-              <div className="modal-title">
-                <img src={appLogo} alt="" />
-                <div>
-                  <strong>Downloader FSR</strong>
-                  <span>Quick guide</span>
-                </div>
-              </div>
-              <button className="icon-button small" onClick={() => setShowHelpModal(false)} aria-label="Close help"><X size={16} strokeWidth={1.8} /></button>
-            </div>
-            <ul className="help-list">
-              <li><strong>Supported links:</strong> HTTPS links from YouTube, Facebook, and TikTok (including playlists).</li>
-              <li><strong>Fast workflow:</strong> Click <em>Paste</em> (or press <code>Enter</code>) to analyze a link, choose Video or MP3, then click <em>Download</em>.</li>
-              <li><strong>Engines:</strong> Powered locally by <code>yt-dlp</code> and <code>FFmpeg</code> with SHA-256 verified updates.</li>
-              <li><strong>Credits:</strong> Created by <strong>Nhem Chan</strong> (<code>github.com/nhemchan98/Downloader-FSR</code>) · Built with Electron, React &amp; Lucide.</li>
-            </ul>
-            <div className="modal-footer">
-              <button className="secondary-button" onClick={() => void openDownloadsFolder()}>
-                <FolderOpen size={15} strokeWidth={1.8} /> {t.openFolder}
-              </button>
-              <button className="primary-button" onClick={() => setShowHelpModal(false)}>Got it</button>
             </div>
           </div>
         </div>
@@ -1585,6 +1693,7 @@ function parseVideoHeight(f: MediaFormat): number {
 }
 
 function qualityLabel(height: number): string {
+  if (height >= 4320) return `${height}p (8K)`
   if (height >= 2160) return `${height}p (4K)`
   if (height >= 1440) return `${height}p (2K)`
   if (height >= 1080) return `${height}p (Full HD)`

@@ -1,8 +1,8 @@
 {
   "name": "downloader-fsr",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "private": true,
-  "description": "Downloader FSR - desktop video and audio downloader",
+  "description": "Downloader - desktop video and audio downloader",
   "author": "Nhem Chan",
   "main": "out/main/index.js",
   "scripts": {

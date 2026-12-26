@@ -20,6 +20,7 @@ const api: AppApi = {
   saveSettings: (settings: AppSettings) => ipcRenderer.invoke('settings:save', settings),
   openDownloads: () => ipcRenderer.invoke('downloads:open'),
   openSupportLink: (target: SupportLinkTarget) => ipcRenderer.invoke('support:open', target),
+  readClipboardText: () => ipcRenderer.invoke('clipboard:read'),
   openFile: filePath => ipcRenderer.invoke('file:open', filePath),
   revealFile: filePath => ipcRenderer.invoke('file:reveal', filePath),
   getToolStatus: () => ipcRenderer.invoke('tools:status'),

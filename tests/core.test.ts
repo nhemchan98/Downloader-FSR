@@ -36,10 +36,12 @@ test('isAllowedMediaUrl allows supported HTTPS domains and rejects unsafe URLs',
   assert.equal(isAllowedMediaUrl('https://youtu.be/dQw4w9WgXcQ').hostname, 'youtu.be')
   assert.equal(isAllowedMediaUrl('https://vm.tiktok.com/ZM123/').hostname, 'vm.tiktok.com')
   assert.equal(isAllowedMediaUrl('https://fb.watch/abc/').hostname, 'fb.watch')
+  assert.equal(isAllowedMediaUrl('https://www.capcut.com/t/Zs812345/').hostname, 'www.capcut.com')
   assert.throws(() => isAllowedMediaUrl('http://youtube.com/watch?v=1'))
   assert.throws(() => isAllowedMediaUrl('https://user:pass@youtube.com/watch?v=1'))
   assert.throws(() => isAllowedMediaUrl('https://youtube.com:8443/watch?v=1'))
-  assert.throws(() => isAllowedMediaUrl('https://evil-youtube.com/watch?v=1'))
+  assert.throws(() => isAllowedMediaUrl('https://127.0.0.1/watch?v=1'))
+  assert.throws(() => isAllowedMediaUrl('https://localhost/watch?v=1'))
 })
 
 test('isTrustedRendererUrl restricts file URLs to the built renderer entry', () => {

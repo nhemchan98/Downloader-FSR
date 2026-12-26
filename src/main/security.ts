@@ -4,7 +4,7 @@ import { isAbsolute, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const WINDOWS_RESERVED_NAMES = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i
-const ALLOWED_MEDIA_DOMAINS = ['youtube.com', 'youtu.be', 'youtube-nocookie.com', 'facebook.com', 'fb.watch', 'tiktok.com']
+const PRIVATE_OR_LOCAL_HOST = /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|0\.0\.0\.0|\[?::1\]?$)/i
 const SAFE_MEDIA_FILE_EXT = /\.(mp4|mkv|webm|mov|avi|m4v|mp3|m4a|wav|flac|ogg|opus|aac)$/i
 
 function normalizeFilePathForCompare(target: string): string {
@@ -59,9 +59,9 @@ export function isAllowedMediaUrl(raw: string): URL {
   if (url.protocol !== 'https:') throw new Error('Only HTTPS links are supported.')
   if (url.username || url.password) throw new Error('URLs containing embedded credentials are not allowed.')
   if (url.port && url.port !== '443') throw new Error('Custom ports are not allowed.')
-  const host = url.hostname.toLowerCase().replace(/\.+$/, '').replace(/^www\./, '')
-  if (!ALLOWED_MEDIA_DOMAINS.some(domain => host === domain || host.endsWith(`.${domain}`))) {
-    throw new Error('Unsupported website. Supported platforms: YouTube, Facebook and TikTok.')
+  const host = url.hostname.toLowerCase().replace(/\.+$/, '')
+  if (!host || !host.includes('.') || PRIVATE_OR_LOCAL_HOST.test(host) || /\.(local|internal|localhost)$/i.test(host) || /^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(':')) {
+    throw new Error('Local or private network URLs are not allowed.')
   }
   return url
 }

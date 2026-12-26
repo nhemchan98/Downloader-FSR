@@ -20,6 +20,7 @@ export interface DownloadTask {
   status: DownloadStatus; progress: number; speed: string; eta: string; downloadedBytes: number; totalBytes: number;
   filePath: string | null; error: string | null; createdAt: number
 }
+export type CookiesBrowser = 'none' | 'chrome' | 'edge' | 'brave' | 'firefox'
 export interface AppSettings {
   downloadDirectory: string
   maxConcurrent: number
@@ -28,6 +29,8 @@ export interface AppSettings {
   minimizeToTray: boolean
   notificationsEnabled: boolean
   launchAtStartup: boolean
+  cookiesBrowser?: CookiesBrowser
+  speedLimit?: string
 }
 export type ToolId = 'yt-dlp' | 'ffmpeg'
 export type ToolSource = 'userData' | 'bundled' | 'path' | 'missing'
@@ -76,6 +79,7 @@ export interface AppApi {
   saveSettings(settings: AppSettings): Promise<AppSettings>
   openDownloads(): Promise<void>
   openSupportLink(target: SupportLinkTarget): Promise<void>
+  readClipboardText(): Promise<string>
   openFile(filePath: string): Promise<void>
   revealFile(filePath: string): Promise<void>
   getToolStatus(): Promise<ToolUpdateSnapshot>

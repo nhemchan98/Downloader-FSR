@@ -1,4 +1,4 @@
-# Downloader FSR
+# Downloader
 
 A local-first Electron desktop app for downloading media from supported YouTube, Facebook and TikTok URLs with yt-dlp and FFmpeg. Use it only for content you own, have permission to download, or are otherwise legally entitled to save. It does not bypass DRM, paywalls, private-account restrictions or other access controls.
 

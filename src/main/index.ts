@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, session, shell, Tray } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, Notification, session, shell, Tray } from 'electron'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
@@ -19,9 +19,9 @@ let appUpdater: AppUpdateService
 
 function resolveAppIcon() {
   const candidates = [
-    join(process.resourcesPath, 'icons', 'Downloader FSR.png'),
-    join(__dirname, '../../resources/assets/icons/Downloader FSR.png'),
-    join(app.getAppPath(), 'resources', 'assets', 'icons', 'Downloader FSR.png')
+    join(process.resourcesPath, 'icons', 'Downloader.png'),
+    join(__dirname, '../../resources/assets/icons/Downloader.png'),
+    join(app.getAppPath(), 'resources', 'assets', 'icons', 'Downloader.png')
   ]
   for (const candidate of candidates) {
     if (!existsSync(candidate)) continue
@@ -36,7 +36,7 @@ function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1120, height: 740, minWidth: 860, minHeight: 620, show: false,
     autoHideMenuBar: true,
-    title: 'Downloader FSR', backgroundColor: '#f4f6fb', icon,
+    title: 'Downloader', backgroundColor: '#f4f6fb', icon,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,
@@ -54,8 +54,8 @@ function createWindow() {
       if (!trayNotified && Notification.isSupported()) {
         trayNotified = true
         new Notification({
-          title: 'Downloader FSR',
-          body: 'Downloader FSR is still running in the system tray.',
+          title: 'Downloader',
+          body: 'Downloader is still running in the system tray.',
           icon: resolveAppIcon()
         }).show()
       }
@@ -88,7 +88,9 @@ const settingsSchema = z.object({
   autoUpdateTools: z.boolean().default(true),
   minimizeToTray: z.boolean().default(false),
   notificationsEnabled: z.boolean().default(true),
-  launchAtStartup: z.boolean().default(false)
+  launchAtStartup: z.boolean().default(false),
+  cookiesBrowser: z.enum(['none', 'chrome', 'edge', 'brave', 'firefox']).default('none'),
+  speedLimit: z.enum(['', '1M', '2M', '5M', '10M']).default('')
 })
 
 function registerIpc() {
@@ -109,6 +111,7 @@ function registerIpc() {
   ipcMain.handle('download:remove', (event, id) => { guard(event); service.removeTask(z.string().uuid().parse(id)) })
   ipcMain.handle('download:clear-history', event => { guard(event); service.clearHistory() })
   ipcMain.handle('download:tasks', event => { guard(event); return service.getTasks() })
+  ipcMain.handle('clipboard:read', event => { guard(event); return clipboard.readText() })
   ipcMain.handle('settings:get', event => { guard(event); return service.getSettings() })
   ipcMain.handle('settings:save', (event, input) => {
     guard(event)
@@ -209,7 +212,7 @@ if (!gotInstanceLock) {
 
     if (appIcon) {
       tray = new Tray(appIcon.resize({ width: 16, height: 16 }))
-      tray.setToolTip('Downloader FSR')
+      tray.setToolTip('Downloader')
       const showApp = () => {
         if (!mainWindow || mainWindow.isDestroyed()) createWindow()
         else {
@@ -220,7 +223,7 @@ if (!gotInstanceLock) {
       }
       tray.on('click', showApp)
       tray.setContextMenu(Menu.buildFromTemplate([
-        { label: 'Open Downloader FSR', click: showApp },
+        { label: 'Open Downloader', click: showApp },
         {
           label: 'Open downloads folder',
           click: () => {

@@ -1,5 +1,5 @@
 appId: com.downloaderfsr.desktop
-productName: Downloader FSR
+productName: Downloader
 directories:
   output: release
   buildResources: build
@@ -18,12 +18,12 @@ extraResources:
     filter:
       - '*.png'
 win:
-  icon: resources/assets/icons/Downloader FSR.png
+  icon: resources/assets/icons/Downloader.png
   verifyUpdateCodeSignature: false
   target:
     - target: nsis
       arch: [x64]
-  artifactName: Downloader-FSR-Setup-${version}.${ext}
+  artifactName: Downloader-Setup-${version}.${ext}
 publish:
   provider: github
   owner: nhemchan98
@@ -35,5 +35,5 @@ nsis:
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
-  shortcutName: Downloader FSR
+  shortcutName: Downloader
   deleteAppDataOnUninstall: false
